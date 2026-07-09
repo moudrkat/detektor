@@ -135,6 +135,8 @@ async function realChat(history, onToken) {
     }
     headTracks.sort((x, y) => y[3] - x[3]);
     if (headTracks.length > 150) headTracks.length = 150;
+    // stash the full per-head attention rows for the click-a-head inspector
+    window._lastAttn = { a: Float32Array.from(a), L, H: Hh, S, n };
 
     const lensIds = Array.from(out.lens_ids.data, Number);
     const lens = [];

@@ -20,6 +20,8 @@ let events = [];                 // active event animations
 let cosmics = [];                // ambient cosmic rays
 let ringEMA = null;              // per-ring running mean of energy
 let evCount = 0, lastEventAt = 0, runStamp = "";
+let headHits = [];               // clickable track endpoints of the latest event
+let selHead = null;              // {l, h} — open head inspector
 
 export function initDetector(rings = 30) {
   nRings = rings;
@@ -29,6 +31,18 @@ export function initDetector(rings = 30) {
   rctx = res.getContext("2d");
   runStamp = new Date().toISOString().slice(0, 10);
   addEventListener("resize", resize);
+  live.style.pointerEvents = "auto";
+  live.addEventListener("click", (ev) => {
+    const r = live.getBoundingClientRect();
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    let best = null, bd = 14;
+    for (const p of headHits) {
+      const d = Math.hypot(p.x - mx, p.y - my);
+      if (d < bd) { bd = d; best = p; }
+    }
+    selHead = best ? { l: best.l, h: best.h } : null;
+  });
+  window._selectHead = (l, h) => { selHead = { l, h }; };
   resize();
   requestAnimationFrame(frame);
 }
@@ -64,6 +78,7 @@ export function fireEvent(evt) {
     stamped: false,
   });
   evCount++; lastEventAt = performance.now();
+  headHits = [];
 }
 
 function resize() {
@@ -293,10 +308,12 @@ function drawEvent(ctx, e, now, stampCtx) {
       }
       ctx.stroke();
       ctx.shadowBlur = 0;
-      // hit point where the track ends on its layer ring
+      // hit point where the track ends on its layer ring — clickable
       if (prog > 0.95 && w > 0.3) {
         ctx.fillStyle = trackColor(w, fade * 0.9);
-        ctx.beginPath(); ctx.arc(x2, y2, 1.6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(x2, y2, 2.2, 0, Math.PI * 2); ctx.fill();
+        if (!headHits.some((p) => p.l === l && p.h === h))
+          headHits.push({ x: x2, y: y2, l, h, k, w });
       }
     }
   } else {
@@ -383,6 +400,81 @@ function drawCosmics(ctx, now) {
   }
 }
 
+// ------------------------- HEAD INSPECTOR (click a track tip) -------------
+// Shows ONE attention head as what it is: a component of the model. Where it
+// lives (its layer ring), what it reads right now (spokes to tokens, width =
+// weight), and a plain-language diagnosis of its behaviour.
+function headRole(row, n, kmax) {
+  const last = n - 1;
+  if (kmax === 0) return "parked on the start token — a resting head";
+  if (kmax >= last - 1) return "a previous-word head — it tracks what was just said";
+  let ent = 0, sum = 1e-9;
+  for (let s = 0; s < n; s++) sum += row[s];
+  for (let s = 0; s < n; s++) { const p = row[s] / sum; if (p > 1e-6) ent -= p * Math.log(p); }
+  ent /= Math.log(n);
+  if (ent > 0.75) return "a broad-context head — it skims the whole conversation";
+  return "a lookup head — it fetches one specific earlier token";
+}
+
+function drawHeadInspector(ctx) {
+  const A = window._lastAttn;
+  if (!selHead || !A) return;
+  const { l, h } = selHead;
+  const row = A.a.subarray((l * A.H + h) * A.S, (l * A.H + h) * A.S + A.n);
+  // veil
+  ctx.save();
+  ctx.fillStyle = "rgba(4,7,12,0.72)";
+  ctx.fillRect(0, 0, W, H);
+  // the head's home ring, highlighted — THIS is where it lives in the model
+  const rr = ringR(Math.min(l, nRings - 1));
+  ctx.strokeStyle = "rgba(255,179,71,0.9)"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.arc(CX, CY, rr, 0, Math.PI * 2); ctx.stroke();
+  ctx.font = "10px IBM Plex Mono, monospace";
+  ctx.fillStyle = "rgba(255,179,71,0.95)"; ctx.textAlign = "left";
+  const [rx, ry] = rimXY(-Math.PI / 4, rr);
+  ctx.fillText(`layer ${l + 1} — this head's home`, rx + 6, ry - 6);
+  // spokes: where this head looks RIGHT NOW (query = the newest token)
+  let mx = 1e-9, kmax = 0;
+  for (let s = 0; s < A.n; s++) if (row[s] > mx) { mx = row[s]; kmax = s; }
+  for (let s = 0; s < A.n; s++) {
+    const w = row[s] / mx;
+    if (w < 0.04 || !tokens[s]) continue;
+    const [x2, y2] = rimXY(tokens[s].angle, R1 * 0.985);
+    ctx.strokeStyle = trackColor(w, 0.12 + 0.85 * w);
+    ctx.lineWidth = 0.6 + 3 * w;
+    ctx.beginPath();
+    const [x1, y1] = rimXY(tokens[s].angle, rr);
+    ctx.moveTo(CX, CY); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2);
+    ctx.stroke();
+    if (w > 0.3) {
+      const [lx, ly] = rimXY(tokens[s].angle, R1 * 1.055);
+      ctx.fillStyle = trackColor(w, 0.95);
+      ctx.textAlign = Math.cos(tokens[s].angle) < 0 ? "right" : "left";
+      ctx.fillText(`${(tokens[s].text || "").trim().slice(0, 12)} · ${(w * 100) | 0}%`, lx, ly);
+    }
+  }
+  // explainer card
+  const top = [...row.keys()].sort((a, b) => row[b] - row[a]).slice(0, 3)
+    .map((s) => `“${(tokens[s]?.text || "").trim().slice(0, 10)}” ${(row[s] / mx * 100) | 0}%`).join("  ");
+  ctx.textAlign = "left";
+  const bx = 26, by = H - 178;
+  ctx.fillStyle = "rgba(255,179,71,0.95)";
+  ctx.font = "700 13px IBM Plex Mono, monospace";
+  ctx.fillText(`ATTENTION HEAD · layer ${l + 1}, head ${h + 1}`, bx, by);
+  ctx.fillStyle = "rgba(199,228,255,0.92)";
+  ctx.font = "11px IBM Plex Mono, monospace";
+  ctx.fillText(`one of ${nRings}×${A.H} = ${nRings * A.H} heads in this model — each layer has ${A.H},`, bx, by + 20);
+  ctx.fillText(`and each is a small pattern-matcher that decides, for every new`, bx, by + 34);
+  ctx.fillText(`word, which earlier words to read. right now this one reads:`, bx, by + 48);
+  ctx.fillStyle = "rgba(140,220,255,0.95)";
+  ctx.fillText(top, bx, by + 68);
+  ctx.fillStyle = "rgba(255,179,71,0.9)";
+  ctx.fillText(`behaviour: ${headRole(row, A.n, kmax)}`, bx, by + 88);
+  ctx.fillStyle = "rgba(122,168,204,0.6)";
+  ctx.fillText("click anywhere to close", bx, by + 106);
+  ctx.restore();
+}
+
 function frame(now) {
   rctx.fillStyle = "rgba(4,7,12,0.012)";
   rctx.fillRect(0, 0, W, H);
@@ -392,5 +484,6 @@ function frame(now) {
   drawCosmics(lctx, now);
   events = events.filter((e) => now - e.t0 < EVENT_MS + BEAM_MS);
   for (const e of events) drawEvent(lctx, e, now, rctx);
+  drawHeadInspector(lctx);
   requestAnimationFrame(frame);
 }
