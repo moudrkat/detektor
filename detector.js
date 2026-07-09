@@ -1,17 +1,24 @@
-// Collision-chamber renderer. Two canvases: `residue` accumulates long-exposure
-// traces of past events; `live` draws the wireframe + the animated current event.
-// One generated token = one event: vertex flash, energy wave over the rings
-// (= layer norms), curved tracks to earlier tokens (= attention), lens labels
-// (= logit lens), and the token escaping at the rim.
+// Collision-chamber renderer, v2 — "make people eager to observe it".
+// One generated token = one event:
+//   beam pulse rides in along the beamline → vertex flash → energy wave climbs
+//   the rings (per-layer residual norms, per-ring normalized so EVERY layer
+//   visibly works) → attention tracks curve out to the tokens being read →
+//   logit-lens labels appear at the rings where the model changes its mind →
+//   the finished token escapes at the rim with a streak.
+// Between questions: cosmic rays. Architecture is labeled: embedding at the
+// core, L5..L30 along a radial axis, lm_head at the rim. The conversation
+// itself orbits the chamber.
 
-const GOLDEN = Math.PI * (3 - Math.sqrt(5));       // token angular spacing
-const EVENT_MS = 1400;
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+const EVENT_MS = 1600, BEAM_MS = 280;
 
 let live, res, lctx, rctx, W, H, CX, CY, R0, R1;
-let nRings = 30;
-let tokens = [];                                    // {text, angle}
-let events = [];                                    // active animations
-let maxEnergy = 1e-6;                               // running normalizer
+let nRings = 30, modelName = "…";
+let tokens = [];                 // {text, angle}
+let events = [];                 // active event animations
+let cosmics = [];                // ambient cosmic rays
+let ringEMA = null;              // per-ring running mean of energy
+let evCount = 0, lastEventAt = 0, runStamp = "";
 
 export function initDetector(rings = 30) {
   nRings = rings;
@@ -19,21 +26,31 @@ export function initDetector(rings = 30) {
   res = document.getElementById("residue");
   lctx = live.getContext("2d");
   rctx = res.getContext("2d");
+  runStamp = new Date().toISOString().slice(0, 10);
   addEventListener("resize", resize);
   resize();
   requestAnimationFrame(frame);
 }
-
-export function setRings(n) { nRings = n; }
+export function setRings(n) { nRings = n; ringEMA = null; }
+export function setModelName(n) { modelName = n; }
 
 export function layoutTokens(list) {
   tokens = list.map((text, i) => ({ text, angle: -Math.PI / 2 + i * GOLDEN }));
 }
 
 export function fireEvent(evt) {
-  const e = { ...evt, t0: performance.now(), angle: tokens.length ? tokens[tokens.length - 1].angle : -Math.PI / 2, stamped: false };
-  for (const v of evt.energy) maxEnergy = Math.max(maxEnergy, v);
-  events.push(e);
+  if (!ringEMA) ringEMA = new Float32Array(nRings).fill(1e-3);
+  const E = evt.energy.slice(0, nRings);
+  E.forEach((v, j) => { ringEMA[j] = ringEMA[j] * 0.9 + Math.abs(v) * 0.1; });
+  // per-ring deviation vs its own habit -> every layer's work is visible
+  const heat = E.map((v, j) => Math.min(1.6, Math.abs(v) / (ringEMA[j] + 1e-6)) / 1.6);
+  events.push({
+    ...evt, heat,
+    t0: performance.now(),
+    angle: tokens.length ? tokens[tokens.length - 1].angle : -Math.PI / 2,
+    stamped: false,
+  });
+  evCount++; lastEventAt = performance.now();
 }
 
 function resize() {
@@ -42,11 +59,10 @@ function resize() {
   for (const c of [live, res]) { c.width = W * dpr; c.height = H * dpr; }
   lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const panelW = Math.min(390, W * 0.92);
-  CX = W > 760 ? (W - panelW) * 0.5 : W * 0.5;
+  CX = W * 0.5;                                  // the collision owns the screen
   CY = W > 760 ? H * 0.5 : H * 0.30;
-  R1 = Math.min(CX, CY) * 0.88;
-  R0 = R1 * 0.10;
+  R1 = Math.min(W * 0.5, CY) * 0.86;
+  R0 = R1 * 0.085;
   rctx.fillStyle = "#04070c"; rctx.fillRect(0, 0, W, H);
 }
 
@@ -55,12 +71,10 @@ const rimXY = (a, r = R1) => [CX + Math.cos(a) * r, CY + Math.sin(a) * r];
 const ease = (t) => 1 - Math.pow(1 - t, 3);
 
 function trackColor(w, alpha) {
-  // weight 0 → cyan, 1 → magenta (bending harder in the field)
-  const r = (57 + w * (255 - 57)) | 0, g = (210 - w * 131) | 0, b = (255 - w * 92) | 0;
+  const r = (57 + w * 198) | 0, g = (210 - w * 131) | 0, b = (255 - w * 92) | 0;
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-// quadratic bezier from vertex to rim, curvature alternating by target index
 function trackPath(ctx, aFrom, target, prog) {
   const [x1, y1] = rimXY(aFrom, R0);
   const [x2, y2] = rimXY(target.angle, R1 * 0.985);
@@ -69,120 +83,199 @@ function trackPath(ctx, aFrom, target, prog) {
   const bend = (target.idx % 2 ? 1 : -1) * len * 0.22;
   const cx = mx - (dy / len) * bend, cy = my + (dx / len) * bend;
   ctx.beginPath();
-  const N = 32, M = Math.max(2, (N * prog) | 0);
+  const N = 36, M = Math.max(2, (N * prog) | 0);
   for (let i = 0; i <= M; i++) {
-    const t = (i / N);
-    const x = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * cx + t * t * x2;
-    const y = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * cy + t * t * y2;
+    const t = i / N;
+    const x = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * cx + t * t * x2;
+    const y = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * cy + t * t * y2;
     i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
   }
 }
 
-function drawWire(ctx) {
+// ---------------------------------------------------------------- wireframe
+function drawWire(ctx, now) {
   ctx.save();
   ctx.lineWidth = 1;
   for (let j = 0; j < nRings; j++) {
-    ctx.strokeStyle = j % 5 === 4 ? "rgba(58,110,150,0.30)" : "rgba(29,58,82,0.30)";
+    ctx.strokeStyle = j % 5 === 4 ? "rgba(58,110,150,0.34)" : "rgba(29,58,82,0.26)";
     ctx.beginPath(); ctx.arc(CX, CY, ringR(j), 0, Math.PI * 2); ctx.stroke();
   }
-  // beam cross + outer chamber segments
-  ctx.strokeStyle = "rgba(29,58,82,0.35)";
-  ctx.beginPath(); ctx.moveTo(CX - R1 * 1.06, CY); ctx.lineTo(CX + R1 * 1.06, CY);
-  ctx.moveTo(CX, CY - R1 * 1.06); ctx.lineTo(CX, CY + R1 * 1.06); ctx.stroke();
+  // beamline
+  ctx.strokeStyle = "rgba(58,110,150,0.4)";
+  ctx.setLineDash([2, 5]);
+  ctx.beginPath(); ctx.moveTo(CX - R1 * 1.12, CY); ctx.lineTo(CX + R1 * 1.12, CY); ctx.stroke();
+  ctx.setLineDash([]);
+  // outer chamber segments
   ctx.lineWidth = 5;
   for (let s = 0; s < 8; s++) {
-    const a0 = s * Math.PI / 4 + 0.06, a1 = (s + 1) * Math.PI / 4 - 0.06;
+    const a0 = s * Math.PI / 4 + 0.05, a1 = (s + 1) * Math.PI / 4 - 0.05;
     ctx.strokeStyle = "rgba(58,110,150,0.22)";
     ctx.beginPath(); ctx.arc(CX, CY, R1 * 1.045, a0, a1); ctx.stroke();
   }
-  // token ticks on the rim
-  ctx.lineWidth = 1;
-  for (const t of tokens) {
-    const [x1, y1] = rimXY(t.angle, R1 * 0.995), [x2, y2] = rimXY(t.angle, R1 * 1.02);
-    ctx.strokeStyle = "rgba(79,115,145,0.5)";
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  // ---- ARCHITECTURE LABELS: this circle IS the model ----
+  ctx.font = "9.5px IBM Plex Mono, monospace";
+  ctx.fillStyle = "rgba(122,168,204,0.75)";
+  const axA = -Math.PI / 4;                 // labels along the NE diagonal
+  ctx.textAlign = "left";
+  const [ex, ey] = rimXY(axA, R0 * 0.4);
+  ctx.fillText("embedding", ex + 3, ey - 4);
+  for (let j = 4; j < nRings; j += 5) {
+    const [lx, ly] = rimXY(axA, ringR(j));
+    ctx.fillStyle = "rgba(122,168,204,0.5)";
+    ctx.fillRect(lx - 1, ly - 1, 2, 2);
+    ctx.fillStyle = "rgba(122,168,204,0.66)";
+    ctx.fillText("L" + (j + 1), lx + 4, ly - 3);
   }
+  const [hx, hy] = rimXY(axA, R1 * 1.07);
+  ctx.fillStyle = "rgba(255,179,71,0.8)";
+  ctx.fillText("lm_head →", hx + 2, hy);
+  // ---- the conversation orbits the rim ----
+  const NSHOW = 34, start = Math.max(0, tokens.length - NSHOW);
+  for (let i = start; i < tokens.length; i++) {
+    const t = tokens[i], age = (tokens.length - 1 - i) / NSHOW;
+    const [x, y] = rimXY(t.angle, R1 * 1.012);
+    const [x2, y2] = rimXY(t.angle, R1 * 1.028);
+    ctx.strokeStyle = `rgba(122,168,204,${0.55 - 0.4 * age})`;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x2, y2); ctx.stroke();
+    const txt = (t.text || "").trim();
+    if (!txt) continue;
+    const [lx, ly] = rimXY(t.angle, R1 * 1.055);
+    ctx.save();
+    ctx.translate(lx, ly);
+    let rot = t.angle; const flip = Math.cos(t.angle) < 0;
+    ctx.rotate(rot + (flip ? Math.PI : 0));
+    ctx.textAlign = flip ? "right" : "left";
+    ctx.fillStyle = i === tokens.length - 1
+      ? "rgba(255,179,71,0.95)"
+      : `rgba(160,200,230,${0.62 - 0.5 * age})`;
+    ctx.fillText(txt.slice(0, 10), 0, 3);
+    ctx.restore();
+  }
+  // ---- event header, CERN style ----
+  ctx.textAlign = "left";
+  ctx.font = "10px IBM Plex Mono, monospace";
+  ctx.fillStyle = "rgba(122,168,204,0.85)";
+  const hxx = CX + R1 * 0.62, hyy = CY - R1 * 1.02;
+  ctx.fillText("KF·DETEKTOR", hxx, hyy);
+  ctx.fillStyle = "rgba(122,168,204,0.55)";
+  ctx.fillText(`run ${runStamp} · event ${evCount}`, hxx, hyy + 13);
+  ctx.fillText(modelName, hxx, hyy + 26);
   ctx.restore();
 }
 
+// ---------------------------------------------------------------- one event
 function drawEvent(ctx, e, now, stampCtx) {
-  const t = Math.min(1, (now - e.t0) / EVENT_MS);
-  const front = ease(Math.min(1, t * 1.25));                 // wavefront 0..1
-  const fade = t < 0.75 ? 1 : 1 - (t - 0.75) / 0.25;
+  const raw = (now - e.t0) / (EVENT_MS + BEAM_MS);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
 
-  // vertex flash
-  if (t < 0.3) {
-    const a = (1 - t / 0.3);
-    const g = ctx.createRadialGradient(CX, CY, 0, CX, CY, R0 * 2.4);
-    g.addColorStop(0, `rgba(255,240,210,${0.9 * a})`);
+  // phase 0: the beam pulse rides in along the beamline
+  const bt = (now - e.t0) / BEAM_MS;
+  if (bt < 1) {
+    const bx = CX - R1 * 1.12 + R1 * 1.12 * ease(bt);
+    const g = ctx.createRadialGradient(bx, CY, 0, bx, CY, 26);
+    g.addColorStop(0, "rgba(200,230,255,0.95)");
+    g.addColorStop(1, "rgba(57,210,255,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(bx, CY, 26, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    return;                                       // collision hasn't happened yet
+  }
+  const t = Math.min(1, (now - e.t0 - BEAM_MS) / EVENT_MS);
+  const front = ease(Math.min(1, t * 1.3));
+  const fade = t < 0.72 ? 1 : 1 - (t - 0.72) / 0.28;
+
+  // vertex flash + spark burst (the fireworks moment — brief, then physics)
+  if (t < 0.32) {
+    const a = 1 - t / 0.32;
+    const g = ctx.createRadialGradient(CX, CY, 0, CX, CY, R0 * 3);
+    g.addColorStop(0, `rgba(255,244,220,${0.95 * a})`);
     g.addColorStop(1, "rgba(255,180,70,0)");
     ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(CX, CY, R0 * 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(CX, CY, R0 * 3, 0, Math.PI * 2); ctx.fill();
+  }
+  if (t < 0.5) {
+    if (!e.sparks) {
+      e.sparks = Array.from({ length: 13 }, (_, i) => ({
+        a: e.angle + (Math.random() - 0.5) * 2.4,
+        v: 0.55 + Math.random() * 0.9, w: Math.random(),
+      }));
+    }
+    const st = t / 0.5;
+    for (const s of e.sparks) {
+      const r1 = R0 * 0.4 + (R1 * 0.30) * ease(st) * s.v;
+      const r2 = r1 - R1 * 0.035 * (1 - st);
+      const [x1, y1] = rimXY(s.a, Math.max(1, r2)), [x2, y2] = rimXY(s.a, r1);
+      ctx.strokeStyle = s.w > 0.5
+        ? `rgba(255,214,150,${(1 - st) * 0.8})`
+        : `rgba(140,220,255,${(1 - st) * 0.7})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
   }
 
-  // energy wave: ring arcs light up as the front passes, brightness = layer norm
-  const arcW = 0.62;                                          // radians of lit arc
-  for (let j = 0; j < Math.min(nRings, e.energy.length); j++) {
+  // energy wave through the calorimeter — per-ring normalized
+  const arcW = 1.0;
+  for (let j = 0; j < Math.min(nRings, e.heat.length); j++) {
     const pos = j / (nRings - 1);
     if (pos > front) break;
-    const heat = Math.pow(e.energy[j] / maxEnergy, 1.6);
-    const local = Math.max(0, 1 - (front - pos) * 3);         // brightest at the front
-    const a = fade * heat * (0.12 + 0.88 * local);
-    if (a < 0.01) continue;
-    ctx.strokeStyle = `rgba(255,${(180 + 60 * local) | 0},${(90 + 130 * local) | 0},${a})`;
-    ctx.lineWidth = 1.5 + 2.5 * heat;
+    const local = Math.max(0, 1 - (front - pos) * 2.4);
+    const a = fade * e.heat[j] * (0.10 + 0.90 * local);
+    if (a < 0.012) continue;
+    // faint full ring + hot arc at the event angle
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = `rgba(255,190,110,${a * 0.16})`;
+    ctx.beginPath(); ctx.arc(CX, CY, ringR(j), 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 1.6 + 3.4 * e.heat[j];
+    ctx.strokeStyle = `rgba(255,${(175 + 70 * local) | 0},${(80 + 145 * local) | 0},${a})`;
     ctx.beginPath();
     ctx.arc(CX, CY, ringR(j), e.angle - arcW / 2, e.angle + arcW / 2);
     ctx.stroke();
   }
 
-  // attention tracks (curving in the field)
+  // attention tracks
   for (const [k, w] of e.attn) {
     if (!tokens[k]) continue;
-    const prog = ease(Math.min(1, t * 1.6));
-    ctx.strokeStyle = trackColor(w, fade * (0.25 + 0.75 * w));
-    ctx.lineWidth = 0.8 + 2.6 * w;
-    ctx.shadowColor = trackColor(w, 0.8); ctx.shadowBlur = 7 * w;
+    const prog = ease(Math.min(1, t * 1.5));
+    ctx.strokeStyle = trackColor(w, fade * (0.3 + 0.7 * w));
+    ctx.lineWidth = 0.9 + 2.8 * w;
+    ctx.shadowColor = trackColor(w, 0.9); ctx.shadowBlur = 9 * w;
     trackPath(ctx, e.angle, { ...tokens[k], idx: k }, prog);
     ctx.stroke();
     ctx.shadowBlur = 0;
-    if (prog > 0.95 && w > 0.35) {                            // label the strong reads
-      const [lx, ly] = rimXY(tokens[k].angle, R1 * 1.06);
-      ctx.fillStyle = trackColor(w, fade * 0.9);
-      ctx.font = "10px IBM Plex Mono, monospace";
-      ctx.textAlign = Math.cos(tokens[k].angle) < 0 ? "right" : "left";
-      ctx.fillText(tokens[k].text.trim().slice(0, 12), lx, ly);
-    }
+  }
+  // the attention sink = beam remnant escaping backwards along the beamline
+  if (e.sink) {
+    ctx.strokeStyle = `rgba(120,190,235,${fade * 0.35 * e.sink})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(CX, CY); ctx.lineTo(CX - R1 * 1.1 * front, CY); ctx.stroke();
   }
 
-  // lens labels: the particle being identified ring by ring
+  // logit-lens: the model changing its mind, ring by ring
   ctx.textAlign = "left";
   for (const l of e.lens) {
     const pos = l.ring / (nRings - 1);
     if (pos > front) continue;
-    const [x, y] = rimXY(e.angle + 0.09, ringR(l.ring));
-    ctx.fillStyle = `rgba(199,228,255,${fade * 0.75})`;
-    ctx.font = "9px IBM Plex Mono, monospace";
-    ctx.fillText(l.text.trim().slice(0, 10), x, y);
+    const [x, y] = rimXY(e.angle + 0.13, ringR(l.ring));
+    ctx.fillStyle = `rgba(199,228,255,${fade * 0.8})`;
+    ctx.font = "9.5px IBM Plex Mono, monospace";
+    ctx.fillText((l.text || "").trim().slice(0, 10), x, y);
   }
 
-  // the escaping particle + its label at the rim
+  // escaping particle with a streak
   const pr = R0 + (R1 - R0) * front;
   const [px, py] = rimXY(e.angle, pr);
-  ctx.fillStyle = `rgba(255,245,225,${fade})`;
-  ctx.beginPath(); ctx.arc(px, py, 2.6, 0, Math.PI * 2); ctx.fill();
-  if (front > 0.97) {
-    const [tx, ty] = rimXY(e.angle, R1 * 1.09);
-    ctx.fillStyle = `rgba(255,179,71,${fade})`;
-    ctx.font = "700 12px IBM Plex Mono, monospace";
-    ctx.textAlign = Math.cos(e.angle) < 0 ? "right" : "left";
-    ctx.fillText(e.text.trim().slice(0, 14) || "·", tx, ty);
-  }
+  const [qx, qy] = rimXY(e.angle, Math.max(R0, pr - R1 * 0.09));
+  const grad = ctx.createLinearGradient(qx, qy, px, py);
+  grad.addColorStop(0, "rgba(255,245,225,0)");
+  grad.addColorStop(1, `rgba(255,245,225,${fade})`);
+  ctx.strokeStyle = grad; ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.moveTo(qx, qy); ctx.lineTo(px, py); ctx.stroke();
+  ctx.fillStyle = `rgba(255,248,232,${fade})`;
+  ctx.beginPath(); ctx.arc(px, py, 2.8, 0, Math.PI * 2); ctx.fill();
+
   ctx.restore();
 
-  // stamp faint residue once, near the end
   if (!e.stamped && t > 0.85) {
     e.stamped = true;
     stampCtx.save();
@@ -198,14 +291,41 @@ function drawEvent(ctx, e, now, stampCtx) {
   }
 }
 
+// ------------------------------------------------------------- cosmic rays
+function maybeCosmic(now) {
+  if (now - lastEventAt < 4000 || cosmics.length > 1 || Math.random() > 0.012) return;
+  const a1 = Math.random() * Math.PI * 2;
+  const a2 = a1 + Math.PI * (0.7 + Math.random() * 0.6);
+  cosmics.push({ a1, a2, t0: now, dur: 900 + Math.random() * 600 });
+}
+function drawCosmics(ctx, now) {
+  cosmics = cosmics.filter((c) => now - c.t0 < c.dur);
+  for (const c of cosmics) {
+    const t = (now - c.t0) / c.dur, a = Math.sin(Math.PI * t) * 0.5;
+    const [x1, y1] = rimXY(c.a1, R1 * 1.1), [x2, y2] = rimXY(c.a2, R1 * 1.1);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.strokeStyle = `rgba(150,220,255,${a * 0.35})`;
+    ctx.lineWidth = 1;
+    const M = 26;
+    ctx.beginPath();
+    for (let i = 0; i <= M * Math.min(1, t * 1.4); i++) {
+      const s = i / M, x = x1 + (x2 - x1) * s, y = y1 + (y2 - y1) * s;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function frame(now) {
-  // long-exposure decay of the residue
   rctx.fillStyle = "rgba(4,7,12,0.012)";
   rctx.fillRect(0, 0, W, H);
-
   lctx.clearRect(0, 0, W, H);
-  drawWire(lctx);
-  events = events.filter((e) => now - e.t0 < EVENT_MS);
+  drawWire(lctx, now);
+  maybeCosmic(now);
+  drawCosmics(lctx, now);
+  events = events.filter((e) => now - e.t0 < EVENT_MS + BEAM_MS);
   for (const e of events) drawEvent(lctx, e, now, rctx);
   requestAnimationFrame(frame);
 }

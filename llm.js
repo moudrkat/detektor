@@ -49,8 +49,15 @@ async function fetchProgress(url, cb) {
   return out.buffer;
 }
 
-function sample(logits) {
-  // top-k / temperature over a Float32Array
+function sample(logits, recent) {
+  // repetition penalty — tiny models loop hard without it
+  const seen = new Map();
+  for (const t of recent) seen.set(t, (seen.get(t) || 0) + 1);
+  for (const [t, c] of seen) {
+    const p = Math.pow(1.35, Math.min(c, 4));
+    logits[t] = logits[t] > 0 ? logits[t] / p : logits[t] * p;
+  }
+  // top-k / temperature
   const idx = [...logits.keys()].sort((a, b) => logits[b] - logits[a]).slice(0, TOPK);
   const mx = logits[idx[0]];
   const ws = idx.map((i) => Math.exp((logits[i] - mx) / TEMP));
@@ -75,6 +82,8 @@ async function realChat(history, onToken) {
   const ort = window._ort;
 
   const S = meta.seq || 384;                                 // static graph length
+  const promptLen = ids.length;
+  let prevDecoded = "";                                      // UTF-8-safe streaming
   for (let step = 0; step < MAX_NEW; step++) {
     const n = ids.length;
     if (n >= S - 1) break;                                   // context full
@@ -86,10 +95,14 @@ async function realChat(history, onToken) {
     };
     const out = await sess.run(feed);
     const logits = out.logits.data;
-    const next = sample(logits);
+    const next = sample(logits, ids.slice(promptLen));       // penalize only generated tokens
     if (eos.has(next)) break;
     ids = [...ids, next];
-    const text = tok.decode([next], { skip_special_tokens: true });
+    // decode the WHOLE generated span and emit the diff — multi-byte chars
+    // (ř, emoji) split across tokens stay intact
+    const full = tok.decode(ids.slice(promptLen), { skip_special_tokens: true });
+    const text = full.slice(prevDecoded.length);
+    prevDecoded = full;
     if (!text) continue;
 
     // detector signals — only the first n positions are real
@@ -99,7 +112,10 @@ async function realChat(history, onToken) {
     const mean = new Float32Array(n);                        // mean over layers+heads
     for (let l = 0; l < L; l++) for (let h = 0; h < Hh; h++)
       for (let s = 0; s < n; s++) mean[s] += a[(l * Hh + h) * S + s];
-    const order = [...mean.keys()].sort((x, y) => mean[y] - mean[x]).slice(0, 8);
+    let total = 0; for (let s = 0; s < n; s++) total += mean[s];
+    const sink = total ? mean[0] / total : 0;                // BOS attention sink
+    const order = [...mean.keys()].filter((k) => k > 0)      // tracks skip the sink
+      .sort((x, y) => mean[y] - mean[x]).slice(0, 7);
     const wmax = mean[order[0]] || 1;
     const attn = order.map((k) => [k, mean[k] / wmax]);
 
@@ -110,7 +126,7 @@ async function realChat(history, onToken) {
         lens.push({ ring: l, text: tok.decode([lensIds[l]], { skip_special_tokens: true }) });
 
     const tokens = ids.map((i) => tok.decode([i], { skip_special_tokens: true }));
-    onToken({ text, energy, attn, lens, tokens });
+    onToken({ text, energy, attn, lens, tokens, sink });
     await new Promise((r) => setTimeout(r, 10));            // let the chamber breathe
   }
 }

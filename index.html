@@ -49,8 +49,19 @@
   #loadbar { width:150px; height:2px; background:var(--line); margin-top:4px; }
   #loadbar i { display:block; height:100%; width:0%; background:var(--hot); transition:width .3s; }
 
+  #caption { position:fixed; left:50%; bottom:64px; transform:translateX(-50%); z-index:3;
+             font-size:12px; color:var(--ink); letter-spacing:.04em; pointer-events:none;
+             text-shadow:0 0 12px rgba(4,7,12,.9); max-width:70vw; text-align:center; min-height:16px; }
+  #caption b { color:var(--hot); font-weight:400; }
+  #caption i { color:var(--track); font-style:normal; }
+  #legend { position:fixed; left:50%; bottom:40px; transform:translateX(-50%); z-index:3;
+            display:flex; gap:18px; font-size:9px; letter-spacing:.12em; color:var(--dim);
+            text-transform:uppercase; pointer-events:none; }
+  #legend i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+
   @media (max-width:760px) {
     #panel { width:100vw; background:linear-gradient(0deg, var(--panel) 55%, transparent); top:auto; height:46vh; }
+    #caption, #legend { display:none; }
   }
 </style>
 </head>
@@ -62,9 +73,14 @@
 
 <div id="brand">
   <h1>Kateřina Fajmanová</h1>
-  <p>a 135M-parameter language model answers for me,<br>
-     running <b>in your browser</b> — each token you see<br>
-     is one collision. rings = layers. tracks = attention.</p>
+  <p>former particle physicist · AI interpretability<br><br>
+     I used to watch <b>particles</b> collide.<br>
+     Now I watch <b>tokens</b> collide — this is a real<br>
+     language model running <b>in your browser</b>,<br>
+     and every word it says is one collision:<br>
+     rings = its layers · tracks = its attention.</p>
+  <p style="margin-top:10px"><a href="https://github.com/moudrkat" style="color:var(--track);text-decoration:none;pointer-events:auto">github</a>
+     &nbsp;·&nbsp; <a href="https://www.linkedin.com/in/katerina-fajmanova" style="color:var(--track);text-decoration:none;pointer-events:auto">linkedin</a></p>
 </div>
 
 <div id="panel">
@@ -75,6 +91,13 @@
   </div>
 </div>
 
+<div id="caption"></div>
+<div id="legend">
+  <span><i style="background:var(--hot)"></i> energy per layer</span>
+  <span><i style="background:var(--track)"></i> attention — what it reads</span>
+  <span><i style="background:#fff"></i> the new token</span>
+</div>
+
 <div id="readout">
   <span id="status">initializing beam…</span><br>
   <span>events <b id="nev">0</b> · rings <b id="nrings">30</b> · <span id="mode" class="demo"></span></span>
@@ -82,7 +105,7 @@
 </div>
 
 <script type="module">
-  import { initDetector, fireEvent, layoutTokens } from "./detector.js";
+  import { initDetector, fireEvent, layoutTokens, setRings, setModelName } from "./detector.js";
   import { initLLM, chat } from "./llm.js";
 
   const log = document.getElementById("log");
@@ -102,6 +125,7 @@
   modeEl.textContent = llm.demo ? "demo" : "live model";
   modeEl.className = llm.demo ? "demo" : "";
   document.getElementById("nrings").textContent = llm.nLayers;
+  setRings(llm.nLayers); setModelName(llm.demo ? "demo" : llm.name);
 
   function addMsg(who, cls) {
     const d = document.createElement("div");
@@ -121,8 +145,9 @@
     const body = addMsg("model · smollm2-135m", "bot");
     history.push({ role: "user", content: q });
     let reply = "";
+    const capEl = document.getElementById("caption");
     await chat(history, (evt) => {
-      // evt: {text, energy[], attn[[tokenIdx,w]..], lens[{ring,text}], tokens[]}
+      // evt: {text, energy[], attn[[tokenIdx,w]..], lens[{ring,text}], tokens[], sink}
       layoutTokens(evt.tokens);
       fireEvent(evt);
       nevEl.textContent = ++nev;
@@ -130,6 +155,13 @@
       const s = document.createElement("span");
       s.className = "tok"; s.textContent = evt.text;
       body.appendChild(s); log.scrollTop = log.scrollHeight;
+      // plain-language narration of the collision
+      const reads = evt.attn.slice(0, 2)
+        .map(([k]) => (evt.tokens[k] || "").trim()).filter(Boolean)
+        .map((w) => `<i>“${w.slice(0, 12)}”</i>`).join(", ");
+      const settled = evt.lens.length ? ` · settled at <b>L${evt.lens[evt.lens.length - 1].ring + 1}</b>` : "";
+      capEl.innerHTML = `<b>“${evt.text.trim().slice(0, 16) || "·"}”</b>` +
+        (reads ? ` &nbsp;←&nbsp; while reading ${reads}` : "") + settled;
     });
     history.push({ role: "assistant", content: reply });
     busy = false; ask.focus();
