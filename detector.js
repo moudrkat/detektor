@@ -10,7 +10,8 @@
 // itself orbits the chamber.
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
-const EVENT_MS = 1600, BEAM_MS = 280;
+const SLOW = +(new URLSearchParams(location.search).get("slow") || 1);
+const EVENT_MS = 2600 * SLOW, BEAM_MS = 300 * Math.min(SLOW, 2);
 
 let live, res, lctx, rctx, W, H, CX, CY, R0, R1;
 let nRings = 30, modelName = "…";
@@ -44,8 +45,20 @@ export function fireEvent(evt) {
   E.forEach((v, j) => { ringEMA[j] = ringEMA[j] * 0.9 + Math.abs(v) * 0.1; });
   // per-ring deviation vs its own habit -> every layer's work is visible
   const heat = E.map((v, j) => Math.min(1.6, Math.abs(v) / (ringEMA[j] + 1e-6)) / 1.6);
+  // JETS: cluster the per-head tracks by target token — many heads converging
+  // on one token = a collimated jet of consensus attention
+  const jets = [];
+  if (evt.headTracks?.length) {
+    const by = new Map();
+    for (const [, , k, w] of evt.headTracks) {
+      const j = by.get(k) || { k, n: 0, w: 0 };
+      j.n++; j.w += w; by.set(k, j);
+    }
+    for (const j of by.values()) if (j.n >= 6) jets.push(j);
+    jets.sort((a, b) => b.n - a.n); jets.length = Math.min(jets.length, 3);
+  }
   events.push({
-    ...evt, heat,
+    ...evt, heat, jets,
     t0: performance.now(),
     angle: tokens.length ? tokens[tokens.length - 1].angle : -Math.PI / 2,
     stamped: false,
@@ -233,16 +246,68 @@ function drawEvent(ctx, e, now, stampCtx) {
     ctx.stroke();
   }
 
-  // attention tracks
-  for (const [k, w] of e.attn) {
-    if (!tokens[k]) continue;
+  // JET CONES first (under the tracks): wedges of consensus attention
+  for (const j of e.jets || []) {
+    if (!tokens[j.k]) continue;
+    const a0 = tokens[j.k].angle, spread = 0.10 + 0.012 * j.n;
+    const grad = ctx.createRadialGradient(CX, CY, R0, CX, CY, R1 * 0.95);
+    grad.addColorStop(0, `rgba(255,190,100,${fade * 0.16})`);
+    grad.addColorStop(1, "rgba(255,190,100,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(CX, CY);
+    ctx.arc(CX, CY, R1 * 0.95 * ease(Math.min(1, t * 1.4)), a0 - spread, a0 + spread);
+    ctx.closePath(); ctx.fill();
+    const [jx, jy] = rimXY(a0, R1 * 0.66);
+    ctx.fillStyle = `rgba(255,190,100,${fade * 0.9})`;
+    ctx.font = "10px IBM Plex Mono, monospace";
+    ctx.textAlign = Math.cos(a0) < 0 ? "right" : "left";
+    ctx.fillText(`jet · ${j.n} heads → “${(tokens[j.k].text || "").trim().slice(0, 10)}”`, jx, jy);
+  }
+
+  // PER-HEAD PARTICLE TRACKS: one per (layer, head) — each ends at its own
+  // layer's ring (deep heads penetrate further), aimed at the token it reads
+  if (e.headTracks?.length) {
     const prog = ease(Math.min(1, t * 1.5));
-    ctx.strokeStyle = trackColor(w, fade * (0.3 + 0.7 * w));
-    ctx.lineWidth = 0.9 + 2.8 * w;
-    ctx.shadowColor = trackColor(w, 0.9); ctx.shadowBlur = 9 * w;
-    trackPath(ctx, e.angle, { ...tokens[k], idx: k }, prog);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+    for (const [l, h, k, w] of e.headTracks) {
+      if (!tokens[k]) continue;
+      const target = { angle: tokens[k].angle, idx: h };
+      const rEnd = ringR(Math.min(l, nRings - 1));
+      // bezier from vertex out to (target angle, layer radius)
+      const [x1, y1] = rimXY(e.angle, R0);
+      const [x2, y2] = rimXY(target.angle, rEnd);
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+      const bend = (h % 2 ? 1 : -1) * len * (0.12 + 0.03 * (h % 4));
+      const cx2 = mx - (dy / len) * bend, cy2 = my + (dx / len) * bend;
+      ctx.strokeStyle = trackColor(w, fade * (0.14 + 0.8 * w));
+      ctx.lineWidth = 0.6 + 2.1 * w;
+      if (w > 0.5) { ctx.shadowColor = trackColor(w, 0.85); ctx.shadowBlur = 7; }
+      ctx.beginPath();
+      const N = 22, M = Math.max(2, (N * prog) | 0);
+      for (let i = 0; i <= M; i++) {
+        const s = i / N;
+        const x = (1 - s) ** 2 * x1 + 2 * (1 - s) * s * cx2 + s * s * x2;
+        const y = (1 - s) ** 2 * y1 + 2 * (1 - s) * s * cy2 + s * s * y2;
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      // hit point where the track ends on its layer ring
+      if (prog > 0.95 && w > 0.3) {
+        ctx.fillStyle = trackColor(w, fade * 0.9);
+        ctx.beginPath(); ctx.arc(x2, y2, 1.6, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  } else {
+    for (const [k, w] of e.attn) {                            // demo fallback
+      if (!tokens[k]) continue;
+      const prog = ease(Math.min(1, t * 1.5));
+      ctx.strokeStyle = trackColor(w, fade * (0.3 + 0.7 * w));
+      ctx.lineWidth = 0.9 + 2.8 * w;
+      trackPath(ctx, e.angle, { ...tokens[k], idx: k }, prog);
+      ctx.stroke();
+    }
   }
   // the attention sink = beam remnant escaping backwards along the beamline
   if (e.sink) {

@@ -119,6 +119,23 @@ async function realChat(history, onToken) {
     const wmax = mean[order[0]] || 1;
     const attn = order.map((k) => [k, mean[k] / wmax]);
 
+    // PER-HEAD tracks: every (layer, head) is one particle — its target is the
+    // token that head reads hardest (sink excluded), its weight that attention.
+    // Heads converging on one token form a JET. All real measurements.
+    const headTracks = [];
+    for (let l = 0; l < L; l++) for (let h = 0; h < Hh; h++) {
+      const base = (l * Hh + h) * S;
+      let best = -1, bw = 0, sum = 1e-9;
+      for (let s = 1; s < n; s++) {
+        const v = a[base + s]; sum += v;
+        if (v > bw) { bw = v; best = s; }
+      }
+      const w = bw / (sum + a[base]);                        // fraction incl. sink
+      if (best > 0 && w > 0.08) headTracks.push([l, h, best, Math.min(1, w)]);
+    }
+    headTracks.sort((x, y) => y[3] - x[3]);
+    if (headTracks.length > 150) headTracks.length = 150;
+
     const lensIds = Array.from(out.lens_ids.data, Number);
     const lens = [];
     for (let l = 1; l < lensIds.length; l++)
@@ -126,7 +143,7 @@ async function realChat(history, onToken) {
         lens.push({ ring: l, text: tok.decode([lensIds[l]], { skip_special_tokens: true }) });
 
     const tokens = ids.map((i) => tok.decode([i], { skip_special_tokens: true }));
-    onToken({ text, energy, attn, lens, tokens, sink });
+    onToken({ text, energy, attn, lens, tokens, sink, headTracks });
     await new Promise((r) => setTimeout(r, 10));            // let the chamber breathe
   }
 }
@@ -156,7 +173,17 @@ async function demoChat(history, onToken) {
     }
     const lens = Math.random() < 0.4
       ? [{ ring: 8 + ((Math.random() * 18) | 0), text: w.trim() }] : [];
-    onToken({ text: w, energy, attn, lens, tokens: [...allTokens] });
+    // synthetic per-head tracks with 1-2 jets, so demo mode fires the full topology
+    const headTracks = [];
+    const jetTargets = [Math.max(1, n - 2 - ((Math.random() * 8) | 0)),
+                        Math.max(1, ((Math.random() * n) | 0))];
+    for (let l = 0; l < 30; l++) for (let h = 0; h < 9; h++) {
+      const r = Math.random();
+      if (r < 0.35) headTracks.push([l, h, jetTargets[0], 0.3 + Math.random() * 0.6]);
+      else if (r < 0.5 && n > 3) headTracks.push([l, h, jetTargets[1], 0.2 + Math.random() * 0.5]);
+      else if (r < 0.62 && n > 2) headTracks.push([l, h, 1 + ((Math.random() * (n - 1)) | 0), 0.1 + Math.random() * 0.3]);
+    }
+    onToken({ text: w, energy, attn, lens, tokens: [...allTokens], sink: 0.3 + Math.random() * 0.3, headTracks });
     await new Promise((r) => setTimeout(r, 95));
   }
 }

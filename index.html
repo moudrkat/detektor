@@ -74,11 +74,18 @@
 <div id="brand">
   <h1>Kateřina Fajmanová</h1>
   <p>former particle physicist · AI interpretability<br><br>
+     hey — I'm Katka.<br>
      I used to watch <b>particles</b> collide.<br>
-     Now I watch <b>tokens</b> collide — this is a real<br>
-     language model running <b>in your browser</b>,<br>
-     and every word it says is one collision:<br>
-     rings = its layers · tracks = its attention.</p>
+     now I watch <b>language models</b> think.<br>
+     this page is both at once: a real model runs<br>
+     <b>in your browser</b>, and every word it says<br>
+     is one collision. no cloud, no tricks —<br>
+     my two favourite things, fused.<br><br>
+     ask it about me. enjoy. I mean it.<br><br>
+     <span style="color:#3e5a72">(fair warning: it's a very tiny model,<br>
+     so it will hallucinate. if it says something<br>
+     strange — congratulations, you may have<br>
+     just discovered <b style="color:#7a99b8">new physics</b>.)</span></p>
   <p style="margin-top:10px"><a href="https://github.com/moudrkat" style="color:var(--track);text-decoration:none;pointer-events:auto">github</a>
      &nbsp;·&nbsp; <a href="https://www.linkedin.com/in/katerina-fajmanova" style="color:var(--track);text-decoration:none;pointer-events:auto">linkedin</a></p>
 </div>
@@ -86,7 +93,7 @@
 <div id="panel">
   <div id="log"></div>
   <div id="askrow">
-    <input id="ask" placeholder="ask about me — who is she? what does she build?" autocomplete="off">
+    <input id="ask" placeholder="ask about her — then watch the fireworks" autocomplete="off">
     <button id="go">FIRE</button>
   </div>
 </div>
@@ -160,8 +167,15 @@
         .map(([k]) => (evt.tokens[k] || "").trim()).filter(Boolean)
         .map((w) => `<i>“${w.slice(0, 12)}”</i>`).join(", ");
       const settled = evt.lens.length ? ` · settled at <b>L${evt.lens[evt.lens.length - 1].ring + 1}</b>` : "";
+      let jet = "";
+      if (evt.headTracks?.length) {
+        const by = new Map();
+        for (const [, , k] of evt.headTracks) by.set(k, (by.get(k) || 0) + 1);
+        const [bk, bn] = [...by.entries()].sort((a, b) => b[1] - a[1])[0];
+        if (bn >= 6) jet = ` · jet: <b>${bn} heads</b> → <i>“${(evt.tokens[bk] || "").trim().slice(0, 12)}”</i>`;
+      }
       capEl.innerHTML = `<b>“${evt.text.trim().slice(0, 16) || "·"}”</b>` +
-        (reads ? ` &nbsp;←&nbsp; while reading ${reads}` : "") + settled;
+        (reads ? ` &nbsp;←&nbsp; while reading ${reads}` : "") + settled + jet;
     });
     history.push({ role: "assistant", content: reply });
     busy = false; ask.focus();
