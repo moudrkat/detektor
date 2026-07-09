@@ -32,6 +32,7 @@ export function initDetector(rings = 30) {
   runStamp = new Date().toISOString().slice(0, 10);
   addEventListener("resize", resize);
   live.style.pointerEvents = "auto";
+  live.style.cursor = "crosshair";
   live.addEventListener("click", (ev) => {
     const r = live.getBoundingClientRect();
     const mx = ev.clientX - r.left, my = ev.clientY - r.top;
@@ -484,6 +485,15 @@ function frame(now) {
   drawCosmics(lctx, now);
   events = events.filter((e) => now - e.t0 < EVENT_MS + BEAM_MS);
   for (const e of events) drawEvent(lctx, e, now, rctx);
+  // persistent, gently pulsing hit-points — the clickable heads stay visible
+  // between collisions (they're the door into the model)
+  if (!selHead) {
+    const pulse = 0.6 + 0.4 * Math.sin(now / 380);
+    for (const p of headHits) {
+      lctx.fillStyle = trackColor(p.w, 0.35 + 0.45 * pulse);
+      lctx.beginPath(); lctx.arc(p.x, p.y, 2.4 + 0.8 * pulse, 0, Math.PI * 2); lctx.fill();
+    }
+  }
   drawHeadInspector(lctx);
   requestAnimationFrame(frame);
 }
