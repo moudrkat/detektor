@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KF · collision chamber</title>
+<style>
+  :root {
+    --ground:#04070c; --panel:#070c14; --line:#12253a; --wire:#1d3a52;
+    --ink:#c7e4ff; --dim:#4f7391; --hot:#ffb347; --track:#39d2ff; --mag:#ff4fa3;
+    --mono:"IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing:border-box; margin:0; }
+  html, body { height:100%; }
+  body { background:var(--ground); color:var(--ink); font-family:var(--mono); overflow:hidden; }
+
+  #stage { position:fixed; inset:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; }
+
+  #brand { position:fixed; top:22px; left:26px; z-index:3; pointer-events:none; }
+  #brand h1 { font-size:15px; font-weight:700; letter-spacing:.34em; text-transform:uppercase; }
+  #brand p  { font-size:10.5px; color:var(--dim); letter-spacing:.12em; margin-top:6px; line-height:1.6; }
+  #brand p b { color:var(--hot); font-weight:400; }
+
+  #panel { position:fixed; right:0; top:0; bottom:0; width:min(390px, 92vw); z-index:2;
+           display:flex; flex-direction:column; background:linear-gradient(270deg, var(--panel) 78%, transparent);
+           padding:20px 20px 16px; }
+  #log { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:12px; padding-top:36px;
+         scrollbar-width:thin; scrollbar-color:var(--line) transparent; mask-image:linear-gradient(180deg, transparent, #000 34px); }
+  .msg { font-size:12.5px; line-height:1.62; max-width:100%; }
+  .msg .who { font-size:9px; letter-spacing:.22em; color:var(--dim); text-transform:uppercase; display:block; margin-bottom:3px; }
+  .msg.user { color:var(--hot); } .msg.user .who { color:#8a6a3a; }
+  .msg.bot  { color:var(--ink); }
+  .msg.bot .tok { opacity:0; animation:tok .35s forwards; }
+  @keyframes tok { to { opacity:1; } }
+
+  #askrow { display:flex; gap:8px; margin-top:14px; }
+  #ask { flex:1; background:#060b12; border:1px solid var(--line); color:var(--ink);
+         font:12.5px var(--mono); padding:11px 12px; border-radius:3px; outline:none; }
+  #ask:focus { border-color:var(--wire); }
+  #go { background:transparent; color:var(--hot); border:1px solid #574023; font:700 11px var(--mono);
+        letter-spacing:.14em; padding:0 16px; border-radius:3px; cursor:pointer; }
+  #go:hover { border-color:var(--hot); }
+
+  #readout { position:fixed; left:26px; bottom:18px; z-index:3; font-size:9.5px; letter-spacing:.14em;
+             color:var(--dim); line-height:1.9; pointer-events:none; text-transform:uppercase; }
+  #readout b { color:var(--ink); font-weight:400; }
+  #readout .demo { color:var(--mag); }
+  #loadbar { width:150px; height:2px; background:var(--line); margin-top:4px; }
+  #loadbar i { display:block; height:100%; width:0%; background:var(--hot); transition:width .3s; }
+
+  @media (max-width:760px) {
+    #panel { width:100vw; background:linear-gradient(0deg, var(--panel) 55%, transparent); top:auto; height:46vh; }
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="residue"></canvas>
+  <canvas id="live"></canvas>
+</div>
+
+<div id="brand">
+  <h1>Kateřina Fajmanová</h1>
+  <p>a 135M-parameter language model answers for me,<br>
+     running <b>in your browser</b> — each token you see<br>
+     is one collision. rings = layers. tracks = attention.</p>
+</div>
+
+<div id="panel">
+  <div id="log"></div>
+  <div id="askrow">
+    <input id="ask" placeholder="ask about me — who is she? what does she build?" autocomplete="off">
+    <button id="go">FIRE</button>
+  </div>
+</div>
+
+<div id="readout">
+  <span id="status">initializing beam…</span><br>
+  <span>events <b id="nev">0</b> · rings <b id="nrings">30</b> · <span id="mode" class="demo"></span></span>
+  <div id="loadbar"><i id="loadfill"></i></div>
+</div>
+
+<script type="module">
+  import { initDetector, fireEvent, layoutTokens } from "./detector.js";
+  import { initLLM, chat } from "./llm.js";
+
+  const log = document.getElementById("log");
+  const ask = document.getElementById("ask");
+  const statusEl = document.getElementById("status");
+  const nevEl = document.getElementById("nev");
+  const modeEl = document.getElementById("mode");
+  const fill = document.getElementById("loadfill");
+  let nev = 0;
+
+  initDetector();
+
+  const llm = await initLLM({
+    onProgress: (p, label) => { fill.style.width = (p * 100).toFixed(0) + "%"; statusEl.textContent = label; },
+  });
+  statusEl.textContent = llm.demo ? "no model files — running synthetic events" : "beam ready · " + llm.name;
+  modeEl.textContent = llm.demo ? "demo" : "live model";
+  modeEl.className = llm.demo ? "demo" : "";
+  document.getElementById("nrings").textContent = llm.nLayers;
+
+  function addMsg(who, cls) {
+    const d = document.createElement("div");
+    d.className = "msg " + cls;
+    d.innerHTML = `<span class="who">${who}</span><span class="body"></span>`;
+    log.appendChild(d); log.scrollTop = log.scrollHeight;
+    return d.querySelector(".body");
+  }
+
+  const history = [];
+  let busy = false;
+  async function fire() {
+    const q = ask.value.trim();
+    if (!q || busy) return;
+    busy = true; ask.value = "";
+    addMsg("you", "user").textContent = q;
+    const body = addMsg("model · smollm2-135m", "bot");
+    history.push({ role: "user", content: q });
+    let reply = "";
+    await chat(history, (evt) => {
+      // evt: {text, energy[], attn[[tokenIdx,w]..], lens[{ring,text}], tokens[]}
+      layoutTokens(evt.tokens);
+      fireEvent(evt);
+      nevEl.textContent = ++nev;
+      reply += evt.text;
+      const s = document.createElement("span");
+      s.className = "tok"; s.textContent = evt.text;
+      body.appendChild(s); log.scrollTop = log.scrollHeight;
+    });
+    history.push({ role: "assistant", content: reply });
+    busy = false; ask.focus();
+  }
+  document.getElementById("go").onclick = fire;
+  ask.addEventListener("keydown", (e) => { if (e.key === "Enter") fire(); });
+  ask.focus();
+</script>
+</body>
+</html>
