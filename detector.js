@@ -69,6 +69,8 @@ export function initDetector(rings = 30) {
     live.style.cursor = hoverPt ? "pointer" : "crosshair";
   });
   window._selectHead = (l, h) => { selHead = { l, h }; };
+  window._spots = () => hotspots;
+  window._hits = () => headHits;
   resize();
   requestAnimationFrame(frame);
 }
