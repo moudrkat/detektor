@@ -3,7 +3,7 @@
 // cache — the model is tiny, we re-run the prefix each token). Demo mode: if
 // ./model/ is absent, synthesizes plausible events so the chamber still fires.
 
-const MAX_NEW = 160;
+const MAX_NEW = 80;
 const TEMP = 0.8, TOPK = 40;
 
 let sess = null, tok = null, meta = null, persona = "";
@@ -102,7 +102,10 @@ async function realChat(history, onToken) {
     ids = [...ids, next];
     // decode the WHOLE generated span and emit the diff — multi-byte chars
     // (ř, emoji) split across tokens stay intact
-    const full = tok.decode(ids.slice(promptLen), { skip_special_tokens: true });
+    let full = tok.decode(ids.slice(promptLen), { skip_special_tokens: true });
+    // an incomplete UTF-8 tail decodes to U+FFFD; hold it back until the
+    // next token completes the character
+    while (full.endsWith("�")) full = full.slice(0, -1);
     const text = full.slice(prevDecoded.length);
     prevDecoded = full;
     if (!text) continue;
@@ -148,6 +151,9 @@ async function realChat(history, onToken) {
 
     const tokens = ids.map((i) => tok.decode([i], { skip_special_tokens: true }));
     onToken({ text, energy, attn, lens, tokens, sink, headTracks });
+    // the persona asks for one short sentence; a 135M model won't obey a
+    // prompt, so enforce it: stop at the first sentence end
+    if (step >= 6 && /[.!?…]["”)]?\s*$/.test(full)) break;
     await new Promise((r) => setTimeout(r, 10));            // let the chamber breathe
   }
 }

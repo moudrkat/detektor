@@ -498,14 +498,14 @@ function drawCosmics(ctx, now) {
 // weight), and a plain-language diagnosis of its behaviour.
 function headRole(row, n, kmax) {
   const last = n - 1;
-  if (kmax === 0) return "parked on the start token — a resting head";
-  if (kmax >= last - 1) return "a previous-word head — it tracks what was just said";
+  if (kmax === 0) return "parked on the start token, a resting head";
+  if (kmax >= last - 1) return "a previous-word head, it tracks what was just said";
   let ent = 0, sum = 1e-9;
   for (let s = 0; s < n; s++) sum += row[s];
   for (let s = 0; s < n; s++) { const p = row[s] / sum; if (p > 1e-6) ent -= p * Math.log(p); }
   ent /= Math.log(n);
-  if (ent > 0.75) return "a broad-context head — it skims the whole conversation";
-  return "a lookup head — it fetches one specific earlier token";
+  if (ent > 0.75) return "a broad-context head, it skims the whole conversation";
+  return "a lookup head, it fetches one specific earlier token";
 }
 
 function drawHeadInspector(ctx) {
@@ -524,7 +524,7 @@ function drawHeadInspector(ctx) {
   ctx.font = "10px IBM Plex Mono, monospace";
   ctx.fillStyle = "rgba(255,179,71,0.95)"; ctx.textAlign = "left";
   const [rx, ry] = rimXY(-Math.PI / 4, rr);
-  ctx.fillText(`layer ${l + 1} — this head's home`, rx + 6, ry - 6);
+  ctx.fillText(`layer ${l + 1} · this head's home`, rx + 6, ry - 6);
   // spokes: where this head looks RIGHT NOW (query = the newest token)
   let mx = 1e-9, kmax = 0;
   for (let s = 0; s < A.n; s++) if (row[s] > mx) { mx = row[s]; kmax = s; }
@@ -555,7 +555,7 @@ function drawHeadInspector(ctx) {
   ctx.fillText(`ATTENTION HEAD · layer ${l + 1}, head ${h + 1}`, bx, by);
   ctx.fillStyle = "rgba(199,228,255,0.92)";
   ctx.font = "11px IBM Plex Mono, monospace";
-  ctx.fillText(`one of ${nRings}×${A.H} = ${nRings * A.H} heads in this model — each layer has ${A.H},`, bx, by + 20);
+  ctx.fillText(`one of ${nRings}×${A.H} = ${nRings * A.H} heads in this model; each layer has ${A.H},`, bx, by + 20);
   ctx.fillText(`and each is a small pattern-matcher that decides, for every new`, bx, by + 34);
   ctx.fillText(`word, which earlier words to read. right now this one reads:`, bx, by + 48);
   ctx.fillStyle = "rgba(140,220,255,0.95)";
@@ -570,28 +570,28 @@ function drawHeadInspector(ctx) {
 let holdBmp = null, holdFor = null;  // cached final frame of the frozen event
 
 // ---------------- ELEMENT EXPLAINERS (click anything glowing) --------------
-const HINT = { exit: "the new token — click", calo: "calo cell — click", lens: "prediction flip — click",
-               sink: "attention sink — click", jet: "jet — click", head: "attention head — click" };
+const HINT = { exit: "the new token · click", calo: "calo cell · click", lens: "prediction flip · click",
+               sink: "attention sink · click", jet: "jet · click", head: "attention head · click" };
 const INFO = {
   exit: (d) => [`THE NEW TOKEN · “${(d.text || "").trim().slice(0, 12)}”`,
     "the white point is the word the model just picked.",
     "born in the collision, it climbed every layer and",
-    "escaped through lm_head — straight into the chat."],
+    "escaped through lm_head, straight into the chat."],
   calo: (d) => [`CALORIMETER CELL · layer ${d.j + 1}`,
     "each ring is one transformer layer. cell width shows how",
     "hard this layer reworked the new token's meaning",
     `(residual-stream energy). this cell: ${(d.heat * 100) | 0}% of max.`],
   lens: (d) => [`DECAY VERTEX · layer ${d.ring + 1}`,
     "logit lens: ask the model for its best guess after every",
-    `layer — at this ring the guess flips to “${(d.text || "").trim().slice(0, 12)}”.`,
+    `layer. at this ring the guess flips to “${(d.text || "").trim().slice(0, 12)}”.`,
     "you are watching it change its mind mid-flight."],
   sink: (d) => [`MISSING ENERGY · ${(d.sink * 100) | 0}% to BOS`,
     "attention must sum to 100%, so heads park whatever they",
     "don't need on the very first token. it leaves the detector",
-    "unseen — the neutrino of language models."],
+    "unseen. the neutrino of language models."],
   jet: (d) => [`JET · ${d.n} heads → “${(d.word || "").trim().slice(0, 12)}”`,
     `${d.n} attention heads slammed into the same earlier token`,
-    "at once — collimated consensus: the whole model agrees",
+    "at once. collimated consensus: the whole model agrees",
     "that word matters for what it says next."],
 };
 function drawInfoCard(ctx) {

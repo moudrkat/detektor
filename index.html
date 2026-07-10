@@ -91,17 +91,17 @@
 <div id="panel">
   <div id="log"></div>
   <div id="askrow">
-    <input id="ask" placeholder="ask anything — then watch the fireworks" autocomplete="off">
+    <input id="ask" placeholder="ask anything, then watch the fireworks" autocomplete="off">
     <button id="go">FIRE</button>
   </div>
 </div>
 
 <div id="caption"></div>
 <div id="legend">
-  <span><i style="background:var(--hot)"></i> calo cells — energy per layer</span>
-  <span><i style="background:var(--track)"></i> tracks — attention heads · straighter = stronger</span>
-  <span><i style="background:var(--mag)"></i> dashed — attention sink</span>
-  <span style="color:#c7e4ff">× — prediction flips here</span>
+  <span><i style="background:var(--hot)"></i> calo cells · energy per layer</span>
+  <span><i style="background:var(--track)"></i> tracks · attention heads · straighter = stronger</span>
+  <span><i style="background:var(--mag)"></i> dashed · attention sink</span>
+  <span style="color:#c7e4ff">× · prediction flips here</span>
   <span style="color:#7a99b8">click anything glowing → it explains itself</span>
 </div>
 
@@ -128,7 +128,7 @@
   const llm = await initLLM({
     onProgress: (p, label) => { fill.style.width = (p * 100).toFixed(0) + "%"; statusEl.textContent = label; },
   });
-  statusEl.textContent = llm.demo ? "no model files — running synthetic events" : "beam ready · " + llm.name;
+  statusEl.textContent = llm.demo ? "no model files · running synthetic events" : "beam ready · " + llm.name;
   modeEl.textContent = llm.demo ? "demo" : "live model";
   modeEl.className = llm.demo ? "demo" : "";
   document.getElementById("nrings").textContent = llm.nLayers;
