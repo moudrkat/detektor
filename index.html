@@ -62,11 +62,11 @@
   @media (max-width:760px) {
     #panel { width:100vw; background:linear-gradient(0deg, var(--panel) 62%, transparent); top:auto; height:46vh; }
     #caption, #legend { display:none; }
-    #brand { max-width:88vw; }
-    #brand p { font-size:9px; line-height:1.55; letter-spacing:.08em;
-               background:rgba(4,7,12,0.78); padding:8px 10px; border-radius:4px; display:inline-block; }
+    /* no room to stack intro + chamber: the intro becomes the first chat
+       message instead (see script), and the readout moves to the top */
+    #brand { display:none; }
     #ask { font-size:16px; }   /* under 16px iOS zooms into the input on focus */
-    #readout { bottom:calc(46vh + 8px); font-size:8.5px; line-height:1.7; }
+    #readout { top:10px; left:12px; bottom:auto; font-size:8.5px; line-height:1.7; }
   }
 </style>
 </head>
@@ -138,6 +138,20 @@
   modeEl.className = llm.demo ? "demo" : "";
   document.getElementById("nrings").textContent = llm.nLayers;
   setRings(llm.nLayers); setModelName(llm.demo ? "demo" : llm.name);
+
+  // phones hide the #brand block — the intro arrives as the first message
+  if (matchMedia("(max-width:760px)").matches) {
+    addMsg("katka · this is my page", "bot").innerHTML =
+      'hey, I\'m Katka. former particle physicist, now independent model ' +
+      'interpretability researcher. that\'s why what you see is the model\'s ' +
+      '<b style="color:var(--hot)">real architecture and internals</b>, just dressed up ' +
+      'as a particle detector. ask it anything, watch it collide. it\'s briefed on me ' +
+      'and my projects, but it\'s tiny. it will hallucinate like crazy. if so, maybe ' +
+      'you just discovered new physics.<br>' +
+      '<a href="https://github.com/moudrkat" style="color:var(--track)">github</a> · ' +
+      '<a href="https://www.linkedin.com/in/katerina-fajmanova" style="color:var(--track)">linkedin</a> · ' +
+      '<a href="https://substack.com/@unt1l1f1nd" style="color:var(--track)">substack</a>';
+  }
 
   function addMsg(who, cls) {
     const d = document.createElement("div");

@@ -120,8 +120,8 @@ function resize() {
   lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   CX = W * 0.5;                                  // the collision owns the screen
-  CY = W > 760 ? H * 0.5 : H * 0.33;
-  R1 = W > 760 ? Math.min(W * 0.5, CY) * 0.86 : Math.min(W * 0.5, H * 0.28) * 0.84;
+  CY = W > 760 ? H * 0.5 : H * 0.27;             // phones: chat owns the bottom half
+  R1 = Math.min(W * 0.5, CY) * 0.86;
   R0 = R1 * 0.085;
   holdFor = null;                                // geometry changed → recache
   rctx.fillStyle = "#04070c"; rctx.fillRect(0, 0, W, H);
