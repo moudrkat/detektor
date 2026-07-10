@@ -74,7 +74,9 @@ export async function chat(history, onToken) {
 }
 
 async function realChat(history, onToken) {
-  const msgs = [{ role: "system", content: persona }, ...history];
+  // 512-token context: persona + chat + reply must all fit — carry only the
+  // last exchange plus the new question
+  const msgs = [{ role: "system", content: persona }, ...history.slice(-3)];
   let ids = (await tok.apply_chat_template(msgs, { add_generation_prompt: true, return_tensor: false }));
   if (Array.isArray(ids[0])) ids = ids[0];                  // some versions nest
   console.log("prompt ids:", ids.length);

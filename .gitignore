@@ -1,3 +1,4 @@
 model/
 _shot_*.png
 nohup.out
+.idea/

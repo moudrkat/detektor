@@ -20,8 +20,12 @@ let events = [];                 // active event animations
 let cosmics = [];                // ambient cosmic rays
 let ringEMA = null;              // per-ring running mean of energy
 let evCount = 0, lastEventAt = 0, runStamp = "";
+let lastStats = null;            // {tracks, jets, sink} of the latest event
 let headHits = [];               // clickable track endpoints of the latest event
 let selHead = null;              // {l, h} — open head inspector
+let hotspots = [];               // clickable elements of the latest event
+let selInfo = null;              // open element-explainer card
+let hoverPt = null;              // element under the cursor
 
 export function initDetector(rings = 30) {
   nRings = rings;
@@ -41,7 +45,28 @@ export function initDetector(rings = 30) {
       const d = Math.hypot(p.x - mx, p.y - my);
       if (d < bd) { bd = d; best = p; }
     }
-    selHead = best ? { l: best.l, h: best.h } : null;
+    if (best) { selHead = { l: best.l, h: best.h }; selInfo = null; return; }
+    let spot = null; bd = 14;
+    for (const s of hotspots) {
+      // the escaping token overlaps the outermost calo cell — it wins ties
+      const d = Math.hypot(s.x - mx, s.y - my) - (s.kind === "exit" ? 6 : 0);
+      if (d < bd) { bd = d; spot = s; }
+    }
+    selInfo = spot; selHead = null;
+  });
+  live.addEventListener("mousemove", (ev) => {
+    const r = live.getBoundingClientRect();
+    const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    hoverPt = null; let bd = 13;
+    for (const p of headHits) {
+      const d = Math.hypot(p.x - mx, p.y - my);
+      if (d < bd) { bd = d; hoverPt = { ...p, kind: "head" }; }
+    }
+    for (const s of hotspots) {
+      const d = Math.hypot(s.x - mx, s.y - my) - (s.kind === "exit" ? 6 : 0);
+      if (d < bd) { bd = d; hoverPt = s; }
+    }
+    live.style.cursor = hoverPt ? "pointer" : "crosshair";
   });
   window._selectHead = (l, h) => { selHead = { l, h }; };
   resize();
@@ -79,7 +104,11 @@ export function fireEvent(evt) {
     stamped: false,
   });
   evCount++; lastEventAt = performance.now();
-  headHits = [];
+  lastStats = { tracks: evt.headTracks?.length || evt.attn.length, jets: jets.length, sink: evt.sink || 0 };
+  headHits = []; hotspots = [];
+  // fast token streams stack events; cap the pile — old ones are faded
+  // anyway, and additive blending would wash everything to white
+  if (events.length > 6) events.splice(0, events.length - 6);
 }
 
 function resize() {
@@ -92,6 +121,7 @@ function resize() {
   CY = W > 760 ? H * 0.5 : H * 0.30;
   R1 = Math.min(W * 0.5, CY) * 0.86;
   R0 = R1 * 0.085;
+  holdFor = null;                                // geometry changed → recache
   rctx.fillStyle = "#04070c"; rctx.fillRect(0, 0, W, H);
 }
 
@@ -189,12 +219,13 @@ function drawWire(ctx, now) {
   ctx.fillStyle = "rgba(122,168,204,0.55)";
   ctx.fillText(`run ${runStamp} · event ${evCount}`, hxx, hyy + 13);
   ctx.fillText(modelName, hxx, hyy + 26);
+  if (lastStats)
+    ctx.fillText(`tracks ${lastStats.tracks} · jets ${lastStats.jets} · sink ${(lastStats.sink * 100) | 0}%`, hxx, hyy + 39);
   ctx.restore();
 }
 
 // ---------------------------------------------------------------- one event
-function drawEvent(ctx, e, now, stampCtx) {
-  const raw = (now - e.t0) / (EVENT_MS + BEAM_MS);
+function drawEvent(ctx, e, now, stampCtx, hold) {
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
 
@@ -212,7 +243,9 @@ function drawEvent(ctx, e, now, stampCtx) {
   }
   const t = Math.min(1, (now - e.t0 - BEAM_MS) / EVENT_MS);
   const front = ease(Math.min(1, t * 1.3));
-  const fade = t < 0.72 ? 1 : 1 - (t - 0.72) / 0.28;
+  // the newest event never fades to zero — it freezes as a readable event
+  // display (like a printed bubble-chamber photograph) until the next token
+  const fade = t < 0.72 ? 1 : Math.max(hold ? 0.55 : 0, 1 - (t - 0.72) / 0.28);
 
   // vertex flash + spark burst (the fireworks moment — brief, then physics)
   if (t < 0.32) {
@@ -243,23 +276,31 @@ function drawEvent(ctx, e, now, stampCtx) {
     }
   }
 
-  // energy wave through the calorimeter — per-ring normalized
-  const arcW = 1.0;
+  // CALORIMETER: one annular cell per layer at the event angle. Angular
+  // width and brightness ∝ this layer's deposit (deviation vs its own
+  // habit) — read the column outward: where it bulges, that layer worked.
+  const dr = (R1 - R0) / Math.max(1, nRings - 1);
   for (let j = 0; j < Math.min(nRings, e.heat.length); j++) {
     const pos = j / (nRings - 1);
     if (pos > front) break;
+    const hj = e.heat[j];
     const local = Math.max(0, 1 - (front - pos) * 2.4);
-    const a = fade * e.heat[j] * (0.10 + 0.90 * local);
-    if (a < 0.012) continue;
-    // faint full ring + hot arc at the event angle
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = `rgba(255,190,110,${a * 0.16})`;
-    ctx.beginPath(); ctx.arc(CX, CY, ringR(j), 0, Math.PI * 2); ctx.stroke();
-    ctx.lineWidth = 1.6 + 3.4 * e.heat[j];
-    ctx.strokeStyle = `rgba(255,${(175 + 70 * local) | 0},${(80 + 145 * local) | 0},${a})`;
+    const a = fade * (0.22 + 0.78 * hj) * (0.35 + 0.65 * local);
+    if (a < 0.02) continue;
+    const half = 0.018 + 0.105 * hj;                // half-width ∝ energy
+    const rIn = ringR(j) - dr * 0.40, rOut = ringR(j) + dr * 0.40;
+    ctx.fillStyle = `rgba(255,${(150 + 90 * hj) | 0},${(55 + 120 * local) | 0},${a * (0.10 + 0.38 * hj)})`;
     ctx.beginPath();
-    ctx.arc(CX, CY, ringR(j), e.angle - arcW / 2, e.angle + arcW / 2);
+    ctx.arc(CX, CY, rOut, e.angle - half, e.angle + half);
+    ctx.arc(CX, CY, rIn, e.angle + half, e.angle - half, true);
+    ctx.closePath(); ctx.fill();
+    // cell edges — it should read as instrument segments, not as glow
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = `rgba(255,205,140,${a * 0.30})`;
     ctx.stroke();
+    // faint full-ring ping keeps the outward wave visible
+    ctx.strokeStyle = `rgba(255,190,110,${a * hj * 0.10})`;
+    ctx.beginPath(); ctx.arc(CX, CY, ringR(j), 0, Math.PI * 2); ctx.stroke();
   }
 
   // JET CONES first (under the tracks): wedges of consensus attention
@@ -294,11 +335,13 @@ function drawEvent(ctx, e, now, stampCtx) {
       const [x2, y2] = rimXY(target.angle, rEnd);
       const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
       const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
-      const bend = (h % 2 ? 1 : -1) * len * (0.12 + 0.03 * (h % 4));
+      // curvature = 1/momentum: attention weight is the track's momentum.
+      // strong heads fly straight through the field, weak ones curl hard
+      const bend = (h % 2 ? 1 : -1) * len * (0.05 + 0.5 * (1 - w));
       const cx2 = mx - (dy / len) * bend, cy2 = my + (dx / len) * bend;
-      ctx.strokeStyle = trackColor(w, fade * (0.14 + 0.8 * w));
-      ctx.lineWidth = 0.6 + 2.1 * w;
-      if (w > 0.5) { ctx.shadowColor = trackColor(w, 0.85); ctx.shadowBlur = 7; }
+      ctx.strokeStyle = trackColor(w, fade * (0.10 + 0.6 * w));
+      ctx.lineWidth = 0.6 + 1.8 * w;
+      if (w > 0.72) { ctx.shadowColor = trackColor(w, 0.8); ctx.shadowBlur = 5; }
       ctx.beginPath();
       const N = 22, M = Math.max(2, (N * prog) | 0);
       for (let i = 0; i <= M; i++) {
@@ -327,21 +370,44 @@ function drawEvent(ctx, e, now, stampCtx) {
       ctx.stroke();
     }
   }
-  // the attention sink = beam remnant escaping backwards along the beamline
-  if (e.sink) {
-    ctx.strokeStyle = `rgba(120,190,235,${fade * 0.35 * e.sink})`;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(CX, CY); ctx.lineTo(CX - R1 * 1.1 * front, CY); ctx.stroke();
+  // attention sink = MISSING ENERGY: the share of attention dumped on the
+  // BOS token, drawn like a MET arrow — dashed, down the beamline, length
+  // and label ∝ the measured fraction
+  if (e.sink > 0.02) {
+    const sx = CX - R1 * (0.18 + 0.85 * e.sink) * front;
+    ctx.strokeStyle = `rgba(255,79,163,${fade * 0.7})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(CX, CY); ctx.lineTo(sx, CY); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();                                  // arrowhead
+    ctx.moveTo(sx, CY); ctx.lineTo(sx + 7, CY - 4); ctx.lineTo(sx + 7, CY + 4);
+    ctx.closePath();
+    ctx.fillStyle = `rgba(255,79,163,${fade * 0.7})`;
+    ctx.fill();
+    ctx.font = "9.5px IBM Plex Mono, monospace";
+    ctx.textAlign = "right";
+    ctx.fillText(`sink ${(e.sink * 100) | 0}% → BOS`, sx - 6, CY - 6);
   }
 
-  // logit-lens: the model changing its mind, ring by ring
-  ctx.textAlign = "left";
+  // logit-lens: DECAY VERTICES — an × on the exact ring where the running
+  // prediction flipped, tied to the word it flipped to
+  ctx.font = "9.5px IBM Plex Mono, monospace";
   for (const l of e.lens) {
     const pos = l.ring / (nRings - 1);
     if (pos > front) continue;
+    const [vx, vy] = rimXY(e.angle, ringR(l.ring));
+    ctx.strokeStyle = `rgba(199,228,255,${fade * 0.9})`;
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(vx - 3.5, vy - 3.5); ctx.lineTo(vx + 3.5, vy + 3.5);
+    ctx.moveTo(vx + 3.5, vy - 3.5); ctx.lineTo(vx - 3.5, vy + 3.5);
+    ctx.stroke();
     const [x, y] = rimXY(e.angle + 0.13, ringR(l.ring));
-    ctx.fillStyle = `rgba(199,228,255,${fade * 0.8})`;
-    ctx.font = "9.5px IBM Plex Mono, monospace";
+    ctx.strokeStyle = `rgba(199,228,255,${fade * 0.35})`;
+    ctx.beginPath(); ctx.moveTo(vx + 5, vy); ctx.lineTo(x - 3, y - 3); ctx.stroke();
+    ctx.fillStyle = `rgba(199,228,255,${fade * 0.85})`;
+    ctx.textAlign = "left";
     ctx.fillText((l.text || "").trim().slice(0, 10), x, y);
   }
 
@@ -356,6 +422,29 @@ function drawEvent(ctx, e, now, stampCtx) {
   ctx.beginPath(); ctx.moveTo(qx, qy); ctx.lineTo(px, py); ctx.stroke();
   ctx.fillStyle = `rgba(255,248,232,${fade})`;
   ctx.beginPath(); ctx.arc(px, py, 2.8, 0, Math.PI * 2); ctx.fill();
+
+  // once the newest event settles, everything on screen becomes clickable —
+  // each element registers a hotspot that opens its own explainer card
+  if (hold && !e.spotted && front >= 0.99) {
+    e.spotted = true;
+    hotspots = [{ x: px, y: py, kind: "exit", data: { text: e.text } }];
+    for (let j = 0; j < Math.min(nRings, e.heat.length); j++) {
+      if (e.heat[j] < 0.12) continue;
+      const [cx3, cy3] = rimXY(e.angle, ringR(j));
+      hotspots.push({ x: cx3, y: cy3, kind: "calo", data: { j, heat: e.heat[j] } });
+    }
+    for (const l of e.lens) {
+      const [vx2, vy2] = rimXY(e.angle, ringR(l.ring));
+      hotspots.push({ x: vx2, y: vy2, kind: "lens", data: l });
+    }
+    if (e.sink > 0.02)
+      hotspots.push({ x: CX - R1 * (0.18 + 0.85 * e.sink), y: CY, kind: "sink", data: { sink: e.sink } });
+    for (const j of e.jets || []) {
+      if (!tokens[j.k]) continue;
+      const [jx2, jy2] = rimXY(tokens[j.k].angle, R1 * 0.66);
+      hotspots.push({ x: jx2, y: jy2, kind: "jet", data: { n: j.n, word: tokens[j.k].text } });
+    }
+  }
 
   ctx.restore();
 
@@ -476,6 +565,53 @@ function drawHeadInspector(ctx) {
   ctx.restore();
 }
 
+let holdBmp = null, holdFor = null;  // cached final frame of the frozen event
+
+// ---------------- ELEMENT EXPLAINERS (click anything glowing) --------------
+const HINT = { exit: "the new token — click", calo: "calo cell — click", lens: "prediction flip — click",
+               sink: "attention sink — click", jet: "jet — click", head: "attention head — click" };
+const INFO = {
+  exit: (d) => [`THE NEW TOKEN · “${(d.text || "").trim().slice(0, 12)}”`,
+    "the white point is the word the model just picked.",
+    "born in the collision, it climbed every layer and",
+    "escaped through lm_head — straight into the chat."],
+  calo: (d) => [`CALORIMETER CELL · layer ${d.j + 1}`,
+    "each ring is one transformer layer. cell width shows how",
+    "hard this layer reworked the new token's meaning",
+    `(residual-stream energy). this cell: ${(d.heat * 100) | 0}% of max.`],
+  lens: (d) => [`DECAY VERTEX · layer ${d.ring + 1}`,
+    "logit lens: ask the model for its best guess after every",
+    `layer — at this ring the guess flips to “${(d.text || "").trim().slice(0, 12)}”.`,
+    "you are watching it change its mind mid-flight."],
+  sink: (d) => [`MISSING ENERGY · ${(d.sink * 100) | 0}% to BOS`,
+    "attention must sum to 100%, so heads park whatever they",
+    "don't need on the very first token. it leaves the detector",
+    "unseen — the neutrino of language models."],
+  jet: (d) => [`JET · ${d.n} heads → “${(d.word || "").trim().slice(0, 12)}”`,
+    `${d.n} attention heads slammed into the same earlier token`,
+    "at once — collimated consensus: the whole model agrees",
+    "that word matters for what it says next."],
+};
+function drawInfoCard(ctx) {
+  if (!selInfo) return;
+  const lines = INFO[selInfo.kind]?.(selInfo.data);
+  if (!lines) return;
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,179,71,0.9)"; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 9, 0, Math.PI * 2); ctx.stroke();
+  const bx = 26, by = H - 170;
+  ctx.textAlign = "left";
+  ctx.fillStyle = "rgba(255,179,71,0.95)";
+  ctx.font = "700 13px IBM Plex Mono, monospace";
+  ctx.fillText(lines[0], bx, by);
+  ctx.fillStyle = "rgba(199,228,255,0.92)";
+  ctx.font = "11px IBM Plex Mono, monospace";
+  lines.slice(1).forEach((s, i) => ctx.fillText(s, bx, by + 20 + 14 * i));
+  ctx.fillStyle = "rgba(122,168,204,0.6)";
+  ctx.fillText("click anywhere else to close", bx, by + 26 + 14 * (lines.length - 1));
+  ctx.restore();
+}
+
 function frame(now) {
   rctx.fillStyle = "rgba(4,7,12,0.012)";
   rctx.fillRect(0, 0, W, H);
@@ -483,17 +619,46 @@ function frame(now) {
   drawWire(lctx, now);
   maybeCosmic(now);
   drawCosmics(lctx, now);
-  events = events.filter((e) => now - e.t0 < EVENT_MS + BEAM_MS);
-  for (const e of events) drawEvent(lctx, e, now, rctx);
+  // the newest event survives its animation: it freezes into a static event
+  // display, rendered ONCE into a cache and blitted — no per-frame retrace
+  const newest = events[events.length - 1];
+  events = events.filter((e) => now - e.t0 < EVENT_MS + BEAM_MS || e === newest);
+  for (const e of events) {
+    if (now - e.t0 < EVENT_MS + BEAM_MS) { drawEvent(lctx, e, now, rctx, e === newest); continue; }
+    if (holdFor !== e) {
+      holdFor = e;
+      const dpr = devicePixelRatio || 1;
+      if (!holdBmp) holdBmp = document.createElement("canvas");
+      holdBmp.width = W * dpr; holdBmp.height = H * dpr;
+      const hctx = holdBmp.getContext("2d");
+      hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawEvent(hctx, e, e.t0 + BEAM_MS + EVENT_MS, rctx, true);
+    }
+    lctx.drawImage(holdBmp, 0, 0, W, H);
+  }
   // persistent, gently pulsing hit-points — the clickable heads stay visible
   // between collisions (they're the door into the model)
-  if (!selHead) {
+  if (!selHead && !selInfo) {
     const pulse = 0.6 + 0.4 * Math.sin(now / 380);
     for (const p of headHits) {
       lctx.fillStyle = trackColor(p.w, 0.35 + 0.45 * pulse);
       lctx.beginPath(); lctx.arc(p.x, p.y, 2.4 + 0.8 * pulse, 0, Math.PI * 2); lctx.fill();
     }
+    const ex = hotspots.find((s) => s.kind === "exit");   // the new token breathes
+    if (ex) {
+      lctx.fillStyle = `rgba(255,248,232,${0.45 + 0.4 * pulse})`;
+      lctx.beginPath(); lctx.arc(ex.x, ex.y, 2.8 + 1.2 * pulse, 0, Math.PI * 2); lctx.fill();
+    }
+    if (hoverPt) {                                        // name what's under the cursor
+      lctx.strokeStyle = "rgba(255,255,255,0.55)"; lctx.lineWidth = 1;
+      lctx.beginPath(); lctx.arc(hoverPt.x, hoverPt.y, 8, 0, Math.PI * 2); lctx.stroke();
+      lctx.fillStyle = "rgba(199,228,255,0.92)";
+      lctx.font = "10px IBM Plex Mono, monospace";
+      lctx.textAlign = hoverPt.x > W * 0.55 ? "right" : "left";
+      lctx.fillText(HINT[hoverPt.kind] || "click", hoverPt.x + (hoverPt.x > W * 0.55 ? -12 : 12), hoverPt.y - 10);
+    }
   }
   drawHeadInspector(lctx);
+  drawInfoCard(lctx);
   requestAnimationFrame(frame);
 }
