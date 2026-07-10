@@ -130,16 +130,8 @@
 
   initDetector();
 
-  const llm = await initLLM({
-    onProgress: (p, label) => { fill.style.width = (p * 100).toFixed(0) + "%"; statusEl.textContent = label; },
-  });
-  statusEl.textContent = llm.demo ? "no model files · running synthetic events" : "beam ready · " + llm.name;
-  modeEl.textContent = llm.demo ? "demo" : "live model";
-  modeEl.className = llm.demo ? "demo" : "";
-  document.getElementById("nrings").textContent = llm.nLayers;
-  setRings(llm.nLayers); setModelName(llm.demo ? "demo" : llm.name);
-
-  // phones hide the #brand block — the intro arrives as the first message
+  // phones hide the #brand block — show the intro immediately as the first
+  // message, before the model download starts
   if (matchMedia("(max-width:760px)").matches) {
     addMsg("katka · this is my page", "bot").innerHTML =
       'hey, I\'m Katka. former particle physicist, now independent model ' +
@@ -152,6 +144,15 @@
       '<a href="https://www.linkedin.com/in/katerina-fajmanova" style="color:var(--track)">linkedin</a> · ' +
       '<a href="https://substack.com/@unt1l1f1nd" style="color:var(--track)">substack</a>';
   }
+
+  const llm = await initLLM({
+    onProgress: (p, label) => { fill.style.width = (p * 100).toFixed(0) + "%"; statusEl.textContent = label; },
+  });
+  statusEl.textContent = llm.demo ? "no model files · running synthetic events" : "beam ready · " + llm.name;
+  modeEl.textContent = llm.demo ? "demo" : "live model";
+  modeEl.className = llm.demo ? "demo" : "";
+  document.getElementById("nrings").textContent = llm.nLayers;
+  setRings(llm.nLayers); setModelName(llm.demo ? "demo" : llm.name);
 
   function addMsg(who, cls) {
     const d = document.createElement("div");
