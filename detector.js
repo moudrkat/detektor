@@ -41,7 +41,7 @@ export function initDetector(rings = 30) {
     const r = live.getBoundingClientRect();
     const mx = ev.clientX - r.left, my = ev.clientY - r.top;
     // one search across track tips AND element hotspots: true nearest wins
-    let best = null, bd = 14;
+    let best = null, bd = W > 760 ? 14 : 24;     // fingers need bigger targets
     for (const p of headHits) {
       const d = Math.hypot(p.x - mx, p.y - my);
       if (d < bd) { bd = d; best = { head: p }; }
@@ -120,8 +120,8 @@ function resize() {
   lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   CX = W * 0.5;                                  // the collision owns the screen
-  CY = W > 760 ? H * 0.5 : H * 0.30;
-  R1 = Math.min(W * 0.5, CY) * 0.86;
+  CY = W > 760 ? H * 0.5 : H * 0.33;
+  R1 = W > 760 ? Math.min(W * 0.5, CY) * 0.86 : Math.min(W * 0.5, H * 0.28) * 0.84;
   R0 = R1 * 0.085;
   holdFor = null;                                // geometry changed → recache
   rctx.fillStyle = "#04070c"; rctx.fillRect(0, 0, W, H);
@@ -212,7 +212,9 @@ function drawWire(ctx, now) {
     ctx.fillText(txt.slice(0, 10), 0, 3);
     ctx.restore();
   }
-  // ---- event header, CERN style ----
+  // ---- event header, CERN style (desktop only — clashes with the intro
+  // text on phones) ----
+  if (W <= 760) { ctx.restore(); return; }
   ctx.textAlign = "left";
   ctx.font = "10px IBM Plex Mono, monospace";
   ctx.fillStyle = "rgba(122,168,204,0.85)";
@@ -545,11 +547,16 @@ function drawHeadInspector(ctx) {
       ctx.fillText(`${(tokens[s].text || "").trim().slice(0, 12)} · ${(w * 100) | 0}%`, lx, ly);
     }
   }
-  // explainer card
+  // explainer card — on phones it sits above the chat panel, on a backdrop
   const top = [...row.keys()].sort((a, b) => row[b] - row[a]).slice(0, 3)
     .map((s) => `“${(tokens[s]?.text || "").trim().slice(0, 10)}” ${(row[s] / mx * 100) | 0}%`).join("  ");
   ctx.textAlign = "left";
-  const bx = 26, by = H - 178;
+  const mobile = W <= 760;
+  const bx = mobile ? 12 : 26, by = mobile ? H * 0.54 - 150 : H - 178;
+  if (mobile) {
+    ctx.fillStyle = "rgba(4,7,12,0.85)";
+    ctx.fillRect(bx - 8, by - 22, Math.min(W - 8, 480), 146);
+  }
   ctx.fillStyle = "rgba(255,179,71,0.95)";
   ctx.font = "700 13px IBM Plex Mono, monospace";
   ctx.fillText(`ATTENTION HEAD · layer ${l + 1}, head ${h + 1}`, bx, by);
@@ -606,13 +613,18 @@ function drawInfoCard(ctx) {
   ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 10 + 2 * pulse, 0, Math.PI * 2); ctx.stroke();
   ctx.strokeStyle = `rgba(255,179,71,${0.25 + 0.3 * pulse})`; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 19 + 4 * pulse, 0, Math.PI * 2); ctx.stroke();
-  const bx = 26, by = H - 170;
+  const mobile = W <= 760;
+  const bx = mobile ? 12 : 26, by = mobile ? H * 0.54 - 118 : H - 170;
   ctx.strokeStyle = "rgba(255,179,71,0.35)";
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(selInfo.x, selInfo.y + 22);
   ctx.lineTo(bx + 150, by - 24);
   ctx.stroke();
+  if (mobile) {
+    ctx.fillStyle = "rgba(4,7,12,0.85)";
+    ctx.fillRect(bx - 8, by - 20, Math.min(W - 8, 480), 108);
+  }
   ctx.textAlign = "left";
   ctx.fillStyle = "rgba(255,179,71,0.95)";
   ctx.font = "700 13px IBM Plex Mono, monospace";
@@ -673,5 +685,12 @@ function frame(now) {
   }
   drawHeadInspector(lctx);
   drawInfoCard(lctx);
+  // the DOM readout sits where cards render on phones — fade it while open
+  const dim = !!(selHead || selInfo);
+  if (dim !== frame._dim) {
+    frame._dim = dim;
+    const r = document.getElementById("readout");
+    if (r) { r.style.transition = "opacity .25s"; r.style.opacity = dim ? "0" : "1"; }
+  }
   requestAnimationFrame(frame);
 }

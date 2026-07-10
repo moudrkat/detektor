@@ -163,8 +163,8 @@ async function realChat(history, onToken) {
 
 // ------------------------------ demo mode ------------------------------
 const DEMO_REPLIES = [
-  "She builds tools for looking inside language models — the site you are on is one of them. Every word I emit here is a real forward pass drawn as a collision.",
-  "Kateřina works on interpretability: steering vectors, logit lens, attention maps. She likes systems you can see into — hence the detector.",
+  "She builds tools for looking inside language models. The site you are on is one of them, and every word I emit here is a real forward pass drawn as a collision.",
+  "Kateřina works on interpretability: steering vectors, logit lens, attention maps. She likes systems you can see into, hence the detector.",
   "Ask her about brainscope: a live cross-section of a running model, layer by layer. This page is its little sibling wearing a particle-physics costume.",
 ];
 let demoN = 0;
