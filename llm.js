@@ -16,6 +16,9 @@ export async function initLLM({ onProgress } = {}) {
   onProgress?.(0.05, "loading runtime…");
   const ort = await import("https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.1/dist/ort.min.mjs");
   ort.env.wasm.wasmPaths = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.1/dist/";
+  // run inference in a worker — otherwise wasm blocks the main thread and
+  // the chamber can't animate while the model thinks
+  ort.env.wasm.proxy = true;
 
   onProgress?.(0.1, "downloading model…");
   const buf = await fetchProgress("./model/model_q8.onnx", (p) =>
@@ -154,7 +157,7 @@ async function realChat(history, onToken) {
     // the persona asks for one short sentence; a 135M model won't obey a
     // prompt, so enforce it: stop at the first sentence end
     if (step >= 6 && /[.!?…]["”)]?\s*$/.test(full)) break;
-    await new Promise((r) => setTimeout(r, 10));            // let the chamber breathe
+    await new Promise((r) => setTimeout(r, 120));           // let the chamber breathe
   }
 }
 
