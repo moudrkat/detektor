@@ -40,19 +40,19 @@ export function initDetector(rings = 30) {
   live.addEventListener("click", (ev) => {
     const r = live.getBoundingClientRect();
     const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    // one search across track tips AND element hotspots: true nearest wins
     let best = null, bd = 14;
     for (const p of headHits) {
       const d = Math.hypot(p.x - mx, p.y - my);
-      if (d < bd) { bd = d; best = p; }
+      if (d < bd) { bd = d; best = { head: p }; }
     }
-    if (best) { selHead = { l: best.l, h: best.h }; selInfo = null; return; }
-    let spot = null; bd = 14;
     for (const s of hotspots) {
       // the escaping token overlaps the outermost calo cell — it wins ties
       const d = Math.hypot(s.x - mx, s.y - my) - (s.kind === "exit" ? 6 : 0);
-      if (d < bd) { bd = d; spot = s; }
+      if (d < bd) { bd = d; best = { spot: s }; }
     }
-    selInfo = spot; selHead = null;
+    selHead = best?.head ? { l: best.head.l, h: best.head.h } : null;
+    selInfo = best?.spot || null;
   });
   live.addEventListener("mousemove", (ev) => {
     const r = live.getBoundingClientRect();
@@ -599,9 +599,20 @@ function drawInfoCard(ctx) {
   const lines = INFO[selInfo.kind]?.(selInfo.data);
   if (!lines) return;
   ctx.save();
-  ctx.strokeStyle = "rgba(255,179,71,0.9)"; ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 9, 0, Math.PI * 2); ctx.stroke();
+  // unmissable selection marker: pulsing double ring + a leader line down
+  // to the explainer card, event-display style
+  const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+  ctx.strokeStyle = "rgba(255,179,71,0.95)"; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 10 + 2 * pulse, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = `rgba(255,179,71,${0.25 + 0.3 * pulse})`; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 19 + 4 * pulse, 0, Math.PI * 2); ctx.stroke();
   const bx = 26, by = H - 170;
+  ctx.strokeStyle = "rgba(255,179,71,0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(selInfo.x, selInfo.y + 22);
+  ctx.lineTo(bx + 150, by - 24);
+  ctx.stroke();
   ctx.textAlign = "left";
   ctx.fillStyle = "rgba(255,179,71,0.95)";
   ctx.font = "700 13px IBM Plex Mono, monospace";
