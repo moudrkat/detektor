@@ -77,12 +77,12 @@
 </div>
 
 <div id="brand">
-  <p>hey, I'm Katka, this is my page.<br>
-     former particle physicist, now independent<br>
-     model interpretability researcher. that's why<br>
-     what you see is the model's <b>real architecture</b><br>
-     <b>and internals</b>, just dressed up as a particle<br>
-     detector. well, it is what it is.<br><br>
+  <p>hey, i'm a former particle physicist,<br>
+     now independent model interpretability<br>
+     researcher. that's why what you see is<br>
+     the model's <b>real architecture and internals</b>,<br>
+     just dressed up as a particle detector.<br>
+     well, it is what it is.<br><br>
      ask the model anything, watch it collide.<br><br>
      <span style="color:#3e5a72">it's briefed on me and my projects,<br>
      but it's tiny. it <b style="color:#7a99b8">will</b> hallucinate like crazy.<br>
@@ -96,7 +96,7 @@
 <div id="panel">
   <div id="log"></div>
   <div id="askrow">
-    <input id="ask" placeholder="ask anything, then watch the fireworks" autocomplete="off">
+    <input id="ask" placeholder="ask anything, then watch the" autocomplete="off">
     <button id="go">FIRE</button>
   </div>
 </div>
@@ -133,8 +133,8 @@
   // phones hide the #brand block — show the intro immediately as the first
   // message, before the model download starts
   if (matchMedia("(max-width:760px)").matches) {
-    addMsg("katka · this is my page", "bot").innerHTML =
-      'hey, I\'m Katka. former particle physicist, now independent model ' +
+    addMsg("intro", "bot").innerHTML =
+      'hey, i\'m a former particle physicist, now independent model ' +
       'interpretability researcher. that\'s why what you see is the model\'s ' +
       '<b style="color:var(--hot)">real architecture and internals</b>, just dressed up ' +
       'as a particle detector. ask it anything, watch it collide. it\'s briefed on me ' +
