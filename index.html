@@ -34,7 +34,15 @@
   .msg.bot .tok { opacity:0; animation:tok .35s forwards; }
   @keyframes tok { to { opacity:1; } }
 
+  .typing span { color:var(--dim); animation:blink 1.2s infinite; }
+  .typing span:nth-child(2) { animation-delay:.2s; }
+  .typing span:nth-child(3) { animation-delay:.4s; }
+  @keyframes blink { 0%,60%,100% { opacity:.15; } 30% { opacity:1; } }
+
+  #loadhint { font-size:9px; letter-spacing:.18em; color:var(--dim); text-transform:uppercase;
+              text-align:right; margin-top:12px; }
   #askrow { display:flex; gap:8px; margin-top:14px; }
+  #loadhint + #askrow { margin-top:6px; }
   #ask { flex:1; background:#060b12; border:1px solid var(--line); color:var(--ink);
          font:12.5px var(--mono); padding:11px 12px; border-radius:3px; outline:none; }
   #ask:focus { border-color:var(--wire); }
@@ -95,6 +103,7 @@
 
 <div id="panel">
   <div id="log"></div>
+  <div id="loadhint">please wait, the model is loading<span class="typing"><span>.</span><span>.</span><span>.</span></span></div>
   <div id="askrow">
     <input id="ask" placeholder="ask anything, then watch the" autocomplete="off">
     <button id="go">FIRE</button>
@@ -148,6 +157,7 @@
   const llm = await initLLM({
     onProgress: (p, label) => { fill.style.width = (p * 100).toFixed(0) + "%"; statusEl.textContent = label; },
   });
+  document.getElementById("loadhint").remove();
   statusEl.textContent = llm.demo ? "no model files · running synthetic events" : "beam ready · " + llm.name;
   modeEl.textContent = llm.demo ? "demo" : "live model";
   modeEl.className = llm.demo ? "demo" : "";
@@ -170,6 +180,8 @@
     busy = true; ask.value = "";
     addMsg("you", "user").textContent = q;
     const body = addMsg("model · smollm2-135m", "bot");
+    body.innerHTML = '<span class="typing"><span>.</span><span>.</span><span>.</span></span>';
+    let typing = body.firstChild;
     history.push({ role: "user", content: q });
     let reply = "";
     const capEl = document.getElementById("caption");
@@ -178,6 +190,7 @@
       layoutTokens(evt.tokens);
       fireEvent(evt);
       nevEl.textContent = ++nev;
+      if (typing) { typing.remove(); typing = null; }
       reply += evt.text;
       const s = document.createElement("span");
       s.className = "tok"; s.textContent = evt.text;
@@ -197,6 +210,7 @@
       capEl.innerHTML = `<b>“${evt.text.trim().slice(0, 16) || "·"}”</b>` +
         (reads ? ` &nbsp;←&nbsp; while reading ${reads}` : "") + settled + jet;
     });
+    if (typing) typing.remove();
     history.push({ role: "assistant", content: reply });
     busy = false; ask.focus();
   }
