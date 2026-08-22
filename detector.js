@@ -53,6 +53,13 @@ export function initDetector(rings = 30) {
     }
     selHead = best?.head ? { l: best.head.l, h: best.head.h } : null;
     selInfo = best?.spot || null;
+    // The head inspector needs the FULL attention matrix (L*H*S floats per
+    // token), which the recorded greeting cannot carry -- it would be tens of
+    // MB. Rather than silently doing nothing, say what the click wanted.
+    if (selHead && !window._lastAttn) {
+      selHead = null;
+      window._needModel?.();
+    }
   });
   live.addEventListener("mousemove", (ev) => {
     const r = live.getBoundingClientRect();
