@@ -41,6 +41,16 @@
 
   #loadhint { font-size:9px; letter-spacing:.18em; color:var(--dim); text-transform:uppercase;
               text-align:right; margin-top:12px; }
+  /* the model is NOT downloaded until this is clicked -- 265 MB is not
+     something to spend of someone's data plan before they asked for it */
+  #gate { margin-top:14px; display:flex; align-items:center; gap:10px; }
+  #loadbtn { background:transparent; color:var(--track); border:1px solid #2b4457;
+             font:700 11px var(--mono); letter-spacing:.14em; padding:9px 14px;
+             border-radius:3px; cursor:pointer; white-space:nowrap; }
+  #loadbtn:hover:not(:disabled) { border-color:var(--track); }
+  #loadbtn:disabled { cursor:default; color:var(--dim); border-color:var(--line); }
+  #gatenote { font-size:9px; letter-spacing:.16em; color:var(--dim); text-transform:uppercase;
+              line-height:1.7; }
   #askrow { display:flex; gap:8px; margin-top:14px; }
   #loadhint + #askrow { margin-top:6px; }
   #ask { flex:1; background:#060b12; border:1px solid var(--line); color:var(--ink);
@@ -103,7 +113,10 @@
 
 <div id="panel">
   <div id="log"></div>
-  <div id="loadhint">please wait, the model is loading<span class="typing"><span>.</span><span>.</span><span>.</span></span></div>
+  <div id="gate">
+    <button id="loadbtn">download model</button>
+    <span id="gatenote">265 mb · stays in your browser<br>until then you are watching a recorded event</span>
+  </div>
   <div id="askrow">
     <input id="ask" placeholder="ask anything, then watch the" autocomplete="off">
     <button id="go">FIRE</button>
@@ -146,7 +159,8 @@
       'hey, i\'m kate. former particle physicist, now independent model ' +
       'interpretability researcher. that\'s why what you see is the model\'s ' +
       '<b style="color:var(--hot)">real architecture and internals</b>, just dressed up ' +
-      'as a particle detector. ask it anything, watch it collide. it\'s briefed on me ' +
+      'as a particle detector. well, it is what it is. ask it anything, watch it '
+      + 'collide. it\'s briefed on me ' +
       'and my projects, but it\'s tiny. it will hallucinate like crazy. if so, maybe ' +
       'you just discovered new physics.<br><br>connect with me: ' +
       '<a href="https://github.com/moudrkat" style="color:var(--track)">github</a> · ' +
@@ -154,15 +168,38 @@
       '<a href="https://substack.com/@unt1l1f1nd" style="color:var(--track)">substack</a>';
   }
 
-  const llm = await initLLM({
-    onProgress: (p, label) => { fill.style.width = (p * 100).toFixed(0) + "%"; statusEl.textContent = label; },
-  });
-  document.getElementById("loadhint").remove();
-  statusEl.textContent = llm.demo ? "no model files · running synthetic events" : "beam ready · " + llm.name;
-  modeEl.textContent = llm.demo ? "demo" : "live model";
-  modeEl.className = llm.demo ? "demo" : "";
-  document.getElementById("nrings").textContent = llm.nLayers;
-  setRings(llm.nLayers); setModelName(llm.demo ? "demo" : llm.name);
+  // ---- NOTHING IS DOWNLOADED YET -------------------------------------
+  // The model is 265 MB. Pulling that on page load spends a stranger's data
+  // before they have asked a single question. So the page opens on a RECORDED
+  // real run (greeting.json) and the weights arrive only on the button.
+  let llm = null;
+  const REC = new URLSearchParams(location.search).has("record");
+  setRings(30); setModelName("recorded");
+  document.getElementById("nrings").textContent = 30;
+  statusEl.textContent = "recorded event · model not loaded";
+  modeEl.textContent = "recorded"; modeEl.className = "demo";
+
+  async function loadModel() {
+    if (llm) return llm;
+    const btn = document.getElementById("loadbtn");
+    if (btn) { btn.disabled = true; btn.textContent = "downloading…"; }
+    llm = await initLLM({
+      onProgress: (p, label) => {
+        fill.style.width = (p * 100).toFixed(0) + "%";
+        statusEl.textContent = label;
+        if (btn) btn.textContent = label;
+      },
+    });
+    document.getElementById("gate")?.remove();
+    statusEl.textContent = llm.demo ? "no model files · running synthetic events" : "beam ready · " + llm.name;
+    modeEl.textContent = llm.demo ? "demo" : "live model";
+    modeEl.className = llm.demo ? "demo" : "";
+    document.getElementById("nrings").textContent = llm.nLayers;
+    setRings(llm.nLayers); setModelName(llm.demo ? "demo" : llm.name);
+    ask.focus();
+    return llm;
+  }
+  document.getElementById("loadbtn").onclick = () => loadModel();
 
   function addMsg(who, cls) {
     const d = document.createElement("div");
@@ -172,43 +209,118 @@
     return d.querySelector(".body");
   }
 
+  // ONE rendering path for both the live model and the recorded greeting.
+  // If these ever diverge, the recording stops being evidence of anything.
+  const capEl = document.getElementById("caption");
+  function renderEvent(evt, body) {
+    // evt: {text, energy[], attn[[tokenIdx,w]..], lens[{ring,text}], tokens[], sink}
+    layoutTokens(evt.tokens);
+    fireEvent(evt);
+    nevEl.textContent = ++nev;
+    const s = document.createElement("span");
+    s.className = "tok"; s.textContent = evt.text;
+    body.appendChild(s); log.scrollTop = log.scrollHeight;
+    // plain-language narration of the collision
+    const reads = evt.attn.slice(0, 2)
+      .map(([k]) => (evt.tokens[k] || "").trim()).filter(Boolean)
+      .map((w) => `<i>“${w.slice(0, 12)}”</i>`).join(", ");
+    const settled = evt.lens.length ? ` · settled at <b>L${evt.lens[evt.lens.length - 1].ring + 1}</b>` : "";
+    let jet = "";
+    if (evt.headTracks?.length) {
+      const by = new Map();
+      for (const [, , k] of evt.headTracks) by.set(k, (by.get(k) || 0) + 1);
+      const [bk, bn] = [...by.entries()].sort((a, b) => b[1] - a[1])[0];
+      if (bn >= 6) jet = ` · jet: <b>${bn} heads</b> → <i>“${(evt.tokens[bk] || "").trim().slice(0, 12)}”</i>`;
+    }
+    capEl.innerHTML = `<b>“${evt.text.trim().slice(0, 16) || "·"}”</b>` +
+      (reads ? ` &nbsp;←&nbsp; while reading ${reads}` : "") + settled + jet;
+  }
+
+  // ---- the greeting: a real run, recorded once, replayed for free ----------
+  // The QUESTION is shown too. Without it a 135M model's answer reads as the
+  // site describing itself; with it, it reads as what it is -- a demo of a
+  // tiny model answering, wrong bits and all. Same reason the intro says it
+  // will hallucinate like crazy.
+  (async () => {
+    const rec = await fetch("./greeting.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!rec || !rec.events || !rec.events.length) return;
+    if (rec.q) addMsg("you", "user").textContent = rec.q;
+    const body = addMsg("model · smollm2-135m · recorded", "bot");
+    for (const evt of rec.events) {
+      renderEvent(evt, body);
+      await new Promise((r) => setTimeout(r, (evt.dt || 120)));
+    }
+  })();
+
+  // ---- recorder (?record=1): capture a run to paste into greeting.json -----
+  const _rec = [];
+  let _recLast = 0;
+  function recPush(evt) {
+    const now = performance.now();
+    const dt = _recLast ? Math.round(now - _recLast) : 120;
+    _recLast = now;
+    const r3 = (x) => Math.round(x * 1000) / 1000;
+    _rec.push({
+      text: evt.text,
+      dt: Math.min(dt, 400),
+      energy: evt.energy.map((x) => Math.round(x * 100) / 100),
+      attn: evt.attn.map(([k, w]) => [k, r3(w)]),
+      lens: evt.lens,
+      tokens: evt.tokens,
+      sink: r3(evt.sink),
+      headTracks: (evt.headTracks || []).map(([l, h, k, w]) => [l, h, k, r3(w)]),
+    });
+  }
+  window._dumpRec = () => {
+    const blob = new Blob([JSON.stringify({ events: _rec }, null, 0)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "greeting.json"; a.click();
+    return { events: _rec.length, chars: _rec.map((e) => e.text).join("") };
+  };
+  window._recText = () => _rec.map((e) => e.text).join("");
+  // One clean attempt with a FRESH history, so a recorded greeting is never
+  // contaminated by whatever was asked before it. Recording only.
+  window._attempt = async (q) => {
+    _rec.length = 0; _recLast = 0;
+    const b = addMsg("model · smollm2-135m · take", "bot");
+    await chat([{ role: "user", content: q }], (evt) => { recPush(evt); renderEvent(evt, b); });
+    return _rec.map((e) => e.text).join("");
+  };
+  // N attempts of the same prompt, results in window._takes -- a 135M model
+  // needs several tries before one comes out making sense.
+  window._takes = [];
+  window._many = async (q, n) => {
+    window._takes = [];
+    for (let i = 0; i < n; i++) {
+      const t = await window._attempt(q);
+      window._takes.push({ i, text: t, json: JSON.stringify({ q, events: JSON.parse(window._recJSON()).events }) });
+    }
+    return window._takes.map((t) => t.text);
+  };
+  window._recClear = () => { _rec.length = 0; _recLast = 0; };
+  window._recJSON = () => JSON.stringify({ events: _rec });
+  if (REC) loadModel();
+
   const history = [];
   let busy = false;
   async function fire() {
     const q = ask.value.trim();
     if (!q || busy) return;
     busy = true; ask.value = "";
+    // first question also buys the model -- the gate is about consent, not
+    // about making people click twice
+    if (!llm) { await loadModel(); }
     addMsg("you", "user").textContent = q;
     const body = addMsg("model · smollm2-135m", "bot");
     body.innerHTML = '<span class="typing"><span>.</span><span>.</span><span>.</span></span>';
     let typing = body.firstChild;
     history.push({ role: "user", content: q });
     let reply = "";
-    const capEl = document.getElementById("caption");
     await chat(history, (evt) => {
-      // evt: {text, energy[], attn[[tokenIdx,w]..], lens[{ring,text}], tokens[], sink}
-      layoutTokens(evt.tokens);
-      fireEvent(evt);
-      nevEl.textContent = ++nev;
       if (typing) { typing.remove(); typing = null; }
       reply += evt.text;
-      const s = document.createElement("span");
-      s.className = "tok"; s.textContent = evt.text;
-      body.appendChild(s); log.scrollTop = log.scrollHeight;
-      // plain-language narration of the collision
-      const reads = evt.attn.slice(0, 2)
-        .map(([k]) => (evt.tokens[k] || "").trim()).filter(Boolean)
-        .map((w) => `<i>“${w.slice(0, 12)}”</i>`).join(", ");
-      const settled = evt.lens.length ? ` · settled at <b>L${evt.lens[evt.lens.length - 1].ring + 1}</b>` : "";
-      let jet = "";
-      if (evt.headTracks?.length) {
-        const by = new Map();
-        for (const [, , k] of evt.headTracks) by.set(k, (by.get(k) || 0) + 1);
-        const [bk, bn] = [...by.entries()].sort((a, b) => b[1] - a[1])[0];
-        if (bn >= 6) jet = ` · jet: <b>${bn} heads</b> → <i>“${(evt.tokens[bk] || "").trim().slice(0, 12)}”</i>`;
-      }
-      capEl.innerHTML = `<b>“${evt.text.trim().slice(0, 16) || "·"}”</b>` +
-        (reads ? ` &nbsp;←&nbsp; while reading ${reads}` : "") + settled + jet;
+      if (REC) recPush(evt);
+      renderEvent(evt, body);
     });
     if (typing) typing.remove();
     history.push({ role: "assistant", content: reply });
