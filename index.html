@@ -32,10 +32,13 @@
   .msg.user { color:var(--hot); } .msg.user .who { color:#8a6a3a; }
   .msg.bot  { color:var(--ink); }
   .msg.bot .tok { opacity:0; animation:tok .35s forwards; }
-  /* Uvodni text je v DOM dvakrat: vlevo jako #brand, a v chatu jako prvni
-     zprava pro uzky displej. Prepina mezi nimi CSS na stejnem breakpointu --
-     drive to delal jednorazovy matchMedia pri nacteni, coz v iframu (HF Space)
-     ukazalo OBE: iframe se vykresli nejdriv uzky a az pak se roztahne. */
+  /* Uvodni text je v DOM dvakrat: vlevo jako #brand, a na uzkem displeji nad
+     chatem. Prepina mezi nimi CSS na stejnem breakpointu -- drive to delal
+     jednorazovy matchMedia pri nacteni, coz v iframu (HF Space) ukazalo OBE:
+     iframe se vykresli nejdriv uzky a az pak se roztahne.
+     Ukotvene je zamerne: dokud bylo prvni zpravou v #logu, replay ho behem
+     osmi sekund odscrolloval pryc a z celeho uvodu zbyly na telefonu jen
+     odkazy. Ted stoji mimo scrollovaci oblast, takze zustane videt. */
   #intromsg { display:none; }
   @keyframes tok { to { opacity:1; } }
 
@@ -113,13 +116,21 @@
   #legend i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
 
   @media (max-width:760px) {
-    #panel { width:100vw; background:linear-gradient(0deg, var(--panel) 62%, transparent); top:auto; height:46vh; }
+    /* 62vh misto 46: ukotvene intro zabere pres 200 px, ktere driv patrily
+       logu. Komora nad panelem je na telefonu stejne hlavne kulisa. */
+    #panel { width:100vw; background:linear-gradient(0deg, var(--panel) 62%, transparent); top:auto; height:62vh; }
     #caption, #legend { display:none; }
     /* no room to stack intro + chamber: the intro becomes the first chat
        message instead (always in the DOM -- this is what reveals it), and
        the readout moves to the top */
     #brand { display:none; }
-    #intromsg { display:block; }
+    /* Kompaktnejsi nez zprava v chatu: ukotvene intro krade misto logu, tak
+       ho stoji min. Slova zustavaji vsechna. */
+    #intromsg { display:block; flex:none; font-size:10.5px; line-height:1.45;
+                padding-bottom:10px; border-bottom:1px solid var(--line); }
+    #intromsg .social { margin-top:10px; }
+    #intromsg .chip { padding:7px 10px; margin:0 6px 6px 0; }
+    #log { padding-top:14px; }
     #ask { font-size:16px; }   /* under 16px iOS zooms into the input on focus */
     #readout { top:10px; left:12px; bottom:auto; font-size:8.5px; line-height:1.7; }
     /* 390 px: vedle tlacitka se poznamka lamala na tri radky a tlacila
@@ -202,7 +213,10 @@
   // breakpoint, not here -- see #intromsg.
   {
     const intro = addMsg("kate", "bot");
-    intro.closest(".msg").id = "intromsg";
+    const introMsg = intro.closest(".msg");
+    introMsg.id = "intromsg";
+    // ven ze scrollovaci oblasti -- v #logu ho replay odscrolloval pryc
+    document.getElementById("panel").insertBefore(introMsg, log);
     intro.innerHTML =
       'hey, i\'m kate. former particle physicist, now independent model ' +
       'interpretability researcher. that\'s why what you see is the model\'s ' +
