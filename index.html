@@ -32,6 +32,11 @@
   .msg.user { color:var(--hot); } .msg.user .who { color:#8a6a3a; }
   .msg.bot  { color:var(--ink); }
   .msg.bot .tok { opacity:0; animation:tok .35s forwards; }
+  /* Uvodni text je v DOM dvakrat: vlevo jako #brand, a v chatu jako prvni
+     zprava pro uzky displej. Prepina mezi nimi CSS na stejnem breakpointu --
+     drive to delal jednorazovy matchMedia pri nacteni, coz v iframu (HF Space)
+     ukazalo OBE: iframe se vykresli nejdriv uzky a az pak se roztahne. */
+  #intromsg { display:none; }
   @keyframes tok { to { opacity:1; } }
 
   .typing span { color:var(--dim); animation:blink 1.2s infinite; }
@@ -62,8 +67,8 @@
      na co se da kliknout -- a taky se na ne neklikalo. Ted jsou to terce
      s ramem, ikonou a hoverem. LinkedIn a GitHub primarni, substack tise
      vedle nich: o ty dva prvni tu jde. */
-  #social { margin-top:14px; pointer-events:auto; }
-  #social .lead { font-size:9px; letter-spacing:.22em; text-transform:uppercase;
+  #social, .social { margin-top:14px; pointer-events:auto; }
+  #social .lead, .social .lead { font-size:9px; letter-spacing:.22em; text-transform:uppercase;
                   color:var(--dim); margin-bottom:9px; }
   .chip { display:inline-flex; align-items:center; gap:7px; text-decoration:none;
           font:700 11px var(--mono); letter-spacing:.14em; text-transform:uppercase;
@@ -75,8 +80,8 @@
                 box-shadow:0 0 14px rgba(57,210,255,.28); transform:translateY(-1px); }
   /* Jedno probliknuti pri nacteni: rekne oku, ze tady neco je, a pak da pokoj.
      Stejny princip jako u #loadbtn.want -- pozvanka, ne blikajici reklama. */
-  #social .chip.primary { animation:pulse 1.4s ease-out .8s 2; }
-  @media (prefers-reduced-motion:reduce) { #social .chip.primary { animation:none; } }
+  #social .chip.primary, .social .chip.primary { animation:pulse 1.4s ease-out .8s 2; }
+  @media (prefers-reduced-motion:reduce) { #social .chip.primary, .social .chip.primary { animation:none; } }
   .chip.quiet { color:var(--dim); border-color:#1d3a52; background:transparent;
                 font-weight:400; font-size:10px; padding:6px 10px; }
   .chip.quiet:hover { color:var(--track); border-color:#2b4457; box-shadow:none; }
@@ -111,8 +116,10 @@
     #panel { width:100vw; background:linear-gradient(0deg, var(--panel) 62%, transparent); top:auto; height:46vh; }
     #caption, #legend { display:none; }
     /* no room to stack intro + chamber: the intro becomes the first chat
-       message instead (see script), and the readout moves to the top */
+       message instead (always in the DOM -- this is what reveals it), and
+       the readout moves to the top */
     #brand { display:none; }
+    #intromsg { display:block; }
     #ask { font-size:16px; }   /* under 16px iOS zooms into the input on focus */
     #readout { top:10px; left:12px; bottom:auto; font-size:8.5px; line-height:1.7; }
     /* 390 px: vedle tlacitka se poznamka lamala na tri radky a tlacila
@@ -190,10 +197,13 @@
 
   initDetector();
 
-  // phones hide the #brand block — show the intro immediately as the first
-  // message, before the model download starts
-  if (matchMedia("(max-width:760px)").matches) {
-    addMsg("kate", "bot").innerHTML =
+  // The intro goes in as the first chat message before anything downloads.
+  // Whether it or #brand is the one you see is decided by CSS at the 760 px
+  // breakpoint, not here -- see #intromsg.
+  {
+    const intro = addMsg("kate", "bot");
+    intro.closest(".msg").id = "intromsg";
+    intro.innerHTML =
       'hey, i\'m kate. former particle physicist, now independent model ' +
       'interpretability researcher. that\'s why what you see is the model\'s ' +
       '<b style="color:var(--hot)">real architecture and internals</b>, just dressed up ' +
@@ -204,7 +214,7 @@
       // Na mobilu je tohle JEDINE misto, kde se odkazy objevi (#brand je skryty),
       // takze tady musi byt terce uplne stejne jako na desktopu -- ne tri slova
       // v odstavci, ktera vypadaji jako zbytek vety.
-      '<div id="social"><div class="lead">let\'s connect</div>' +
+      '<div class="social"><div class="lead">let\'s connect</div>' +
       '<a class="chip primary" href="https://www.linkedin.com/in/katerina-fajmanova" target="_blank" rel="noopener">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>linkedin</a>' +
       '<a class="chip primary" href="https://github.com/moudrkat" target="_blank" rel="noopener">' +
