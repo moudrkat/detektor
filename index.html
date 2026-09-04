@@ -89,6 +89,19 @@
                 font-weight:400; font-size:10px; padding:6px 10px; }
   .chip.quiet:hover { color:var(--track); border-color:#2b4457; box-shadow:none; }
 
+  /* Klepnuti na stopu bez modelu: karta primo u komory, kam se clovek diva,
+     a posle ho k tlacitku dole. Driv jen bliklo to tlacitko, a to nikdo
+     nevidel. Sedi tam, kde se kresli ostatni karty. Bez vlastniho tlacitka,
+     to uz bylo moc. */
+  #needcard { position:fixed; z-index:4; left:26px; bottom:78px; width:min(410px, calc(100vw - 24px));
+              background:rgba(4,7,12,.94); border:1px solid rgba(255,179,71,.6); border-radius:3px;
+              padding:12px 14px 11px; font-size:11px; line-height:1.55; color:var(--ink);
+              box-shadow:0 0 26px rgba(255,179,71,.16); }
+  #needcard h2 { font-size:13px; font-weight:700; color:var(--hot); letter-spacing:.04em; margin-bottom:6px; }
+  #needcard b { color:var(--hot); font-weight:400; }
+  #needcard .close { display:block; margin-top:9px; font-size:9px; letter-spacing:.14em;
+                     text-transform:uppercase; color:#7aa8cc99; }
+
   #askrow { display:flex; gap:8px; margin-top:14px; }
   #loadhint + #askrow { margin-top:6px; }
   #ask { flex:1; background:#060b12; border:1px solid var(--line); color:var(--ink);
@@ -137,6 +150,7 @@
     /* readout v hlavicce chatu, ne pres komoru */
     #readout { top:calc(90vw + 7px); left:16px; bottom:auto; font-size:8px; line-height:1.5; }
     #loadbar { margin-top:2px; }
+    #needcard { left:12px; bottom:calc(100% - 90vw + 8px); }
     /* 390 px: vedle tlacitka se poznamka lamala na tri radky a tlacila
        vstupni pole dolu. Mensi pismo a tesnejsi prostrkani = dva radky. */
     #gate { gap:9px; }
@@ -151,10 +165,9 @@
 </div>
 
 <div id="brand">
-  <p>hey, i'm kate. former particle physicist,<br>
-     now independent model interpretability<br>
-     researcher. that's why what you see is<br>
-     the model's <b>real architecture and internals</b>,<br>
+  <p>hey, i'm kate. former particle physicist.<br>
+     that's why what you see is the model's<br>
+     <b>real architecture and internals</b>,<br>
      just dressed up as a particle detector.<br>
      well, it is what it is.<br><br>
      ask the model anything, watch it collide.<br><br>
@@ -175,12 +188,18 @@
   <div id="log"></div>
   <div id="gate">
     <button id="loadbtn">download model</button>
-    <span id="gatenote">265 mb · stays in your browser<br>until then you are watching a recorded event</span>
+    <span id="gatenote">265 mb · stays in your browser · painfully slow<br>until then you are watching a recorded event</span>
   </div>
   <div id="askrow">
     <input id="ask" placeholder="ask anything, then watch the" autocomplete="off">
     <button id="go">FIRE</button>
   </div>
+</div>
+
+<div id="needcard" hidden>
+  <h2>attention head · needs the model</h2>
+  <p id="needtxt"></p>
+  <span class="close">tap anywhere else to close</span>
 </div>
 
 <div id="caption"></div>
@@ -231,8 +250,7 @@
     const intro = addMsg("kate", "bot");
     intro.closest(".msg").id = "intromsg";
     intro.innerHTML =
-      'hey, i\'m kate. former particle physicist, now independent model ' +
-      'interpretability researcher. that\'s why what you see is the model\'s ' +
+      'hey, i\'m kate. former particle physicist. that\'s why what you see is the model\'s ' +
       '<b style="color:var(--hot)">real architecture and internals</b>, just dressed up ' +
       'as a particle detector. well, it is what it is. ask it anything, ' +
       'watch it collide. it\'s briefed on me ' +
@@ -272,6 +290,8 @@
       },
     });
     document.getElementById("gate")?.remove();
+    needTxt.innerHTML = "beam ready. ask something below, then tap a track of <b>that</b> answer.";
+    if (!needCard.hidden) needTimer = setTimeout(window._hideNeed, 8000);
     statusEl.textContent = llm.demo ? "no model files · running synthetic events" : "beam ready · " + llm.name;
     modeEl.textContent = llm.demo ? "demo" : "live model";
     modeEl.className = llm.demo ? "demo" : "";
@@ -284,15 +304,32 @@
 
   // Clicking a track while the greeting is only a recording: the inspector
   // needs the live model, so make the click ASK for it instead of doing
-  // nothing. Called from detector.js.
+  // nothing. Called from detector.js. The card sits by the chamber, where
+  // the person is looking; the note by the panel button changes too.
+  const needCard = document.getElementById("needcard");
+  const needTxt = document.getElementById("needtxt");
+  let needTimer = 0;
+  window._hideNeed = () => { needCard.hidden = true; clearTimeout(needTimer); };
   window._needModel = () => {
+    clearTimeout(needTimer);
+    needCard.hidden = false;
+    if (llm) {
+      // loaded, but the tapped track belongs to the recording
+      needTxt.innerHTML = "the model is loaded, but this track is from the <b>recorded</b> event. " +
+        "ask something below and tap a track of that answer.";
+      needTimer = setTimeout(window._hideNeed, 8000);
+    } else {
+      needTxt.innerHTML = "this track is one of <b>270 attention heads</b>. what it read is not in " +
+        "the recording, only the live model has it. hit <b>download model</b> " +
+        "(265 mb, stays in your browser), ask something, and tap a track of that answer. " +
+        "fair warning: in a browser it runs <b>painfully slow</b>.";
+    }
     const btn = document.getElementById("loadbtn");
     const note = document.getElementById("gatenote");
-    if (!btn || !note) return;                       // model already loaded
+    if (!btn || !note) return;                       // gate already gone
     note.innerHTML = "that one reads all 270 heads live<br>which needs the model";
     note.classList.add("want");
     btn.classList.remove("want"); void btn.offsetWidth; btn.classList.add("want");
-    btn.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
 
   function addMsg(who, cls) {
@@ -335,10 +372,18 @@
   // site describing itself; with it, it reads as what it is -- a demo of a
   // tiny model answering, wrong bits and all. Same reason the intro says it
   // will hallucinate like crazy.
+  // Nahrana otazka i odpoved jdou do historie chatu: model pak vi, co uz tu
+  // padlo, a da se na to navazat ("a kde bydli?"). Do historie hned, ne az
+  // po prehrani, aby vlastni otazka polozena behem replaye nepredbehla.
+  const history = [];
   (async () => {
     const rec = await fetch("./greeting.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (!rec || !rec.events || !rec.events.length) return;
-    if (rec.q) addMsg("you", "user").textContent = rec.q;
+    if (rec.q) {
+      history.push({ role: "user", content: rec.q },
+                   { role: "assistant", content: rec.events.map((e) => e.text).join("") });
+      addMsg("you", "user").textContent = rec.q;
+    }
     const body = addMsg("model · smollm2-135m · recorded", "bot");
     for (const evt of rec.events) {
       renderEvent(evt, body);
@@ -395,7 +440,6 @@
   window._recJSON = () => JSON.stringify({ events: _rec });
   if (REC) loadModel();
 
-  const history = [];
   let busy = false;
   async function fire() {
     const q = ask.value.trim();

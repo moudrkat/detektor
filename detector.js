@@ -40,6 +40,7 @@ export function initDetector(rings = 30) {
   live.addEventListener("click", (ev) => {
     const r = live.getBoundingClientRect();
     const mx = ev.clientX - r.left, my = ev.clientY - r.top;
+    window._hideNeed?.();                         // karta "chce to model" pryc
     // one search across track tips AND element hotspots: true nearest wins
     let best = null, bd = W > 760 ? 14 : 24;     // fingers need bigger targets
     for (const p of headHits) {
@@ -58,6 +59,9 @@ export function initDetector(rings = 30) {
     // MB. Rather than silently doing nothing, say what the click wanted.
     if (selHead && !window._lastAttn) {
       selHead = null;
+      // marker on the tapped track, so the card (DOM, index.html) has a
+      // visible "this one" to point at
+      selInfo = { x: best.head.x, y: best.head.y, kind: "need" };
       window._needModel?.();
     }
   });
@@ -623,8 +627,6 @@ const INFO = {
 };
 function drawInfoCard(ctx) {
   if (!selInfo) return;
-  const lines = INFO[selInfo.kind]?.(selInfo.data);
-  if (!lines) return;
   ctx.save();
   // unmissable selection marker: pulsing double ring + a leader line down
   // to the explainer card, event-display style
@@ -633,6 +635,9 @@ function drawInfoCard(ctx) {
   ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 10 + 2 * pulse, 0, Math.PI * 2); ctx.stroke();
   ctx.strokeStyle = `rgba(255,179,71,${0.25 + 0.3 * pulse})`; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 19 + 4 * pulse, 0, Math.PI * 2); ctx.stroke();
+  // kind "need": just the marker, the card is a DOM element (index.html)
+  const lines = INFO[selInfo.kind]?.(selInfo.data);
+  if (!lines) { ctx.restore(); return; }
   const mobile = W <= 760;
   const bx = mobile ? 12 : 26, by = mobile ? cardTop(108, selInfo.y) + 20 : H - 170;
   ctx.strokeStyle = "rgba(255,179,71,0.35)";
