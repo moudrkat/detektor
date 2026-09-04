@@ -32,13 +32,13 @@
   .msg.user { color:var(--hot); } .msg.user .who { color:#8a6a3a; }
   .msg.bot  { color:var(--ink); }
   .msg.bot .tok { opacity:0; animation:tok .35s forwards; }
-  /* Uvodni text je v DOM dvakrat: vlevo jako #brand, a na uzkem displeji nad
-     chatem. Prepina mezi nimi CSS na stejnem breakpointu -- drive to delal
-     jednorazovy matchMedia pri nacteni, coz v iframu (HF Space) ukazalo OBE:
-     iframe se vykresli nejdriv uzky a az pak se roztahne.
-     Ukotvene je zamerne: dokud bylo prvni zpravou v #logu, replay ho behem
-     osmi sekund odscrolloval pryc a z celeho uvodu zbyly na telefonu jen
-     odkazy. Ted stoji mimo scrollovaci oblast, takze zustane videt. */
+  /* Uvodni text je v DOM dvakrat: vlevo jako #brand, a na uzkem displeji jako
+     prvni zprava v chatu. Prepina mezi nimi CSS na stejnem breakpointu --
+     drive to delal jednorazovy matchMedia pri nacteni, coz v iframu (HF
+     Space) ukazalo OBE: iframe se vykresli nejdriv uzky a az pak se roztahne.
+     Je v #logu, ne ukotveny nad nim: ukotveny bral chatu 250 px a na odpoved
+     zbylo par radku. Aby ho replay uvodni nahravky neodscrolloval pryc, log
+     na telefonu scrolluje az od prvni VLASTNI otazky (scrollLog nize). */
   #intromsg { display:none; }
   @keyframes tok { to { opacity:1; } }
 
@@ -116,23 +116,27 @@
   #legend i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
 
   @media (max-width:760px) {
-    /* 62vh misto 46: ukotvene intro zabere pres 200 px, ktere driv patrily
-       logu. Komora nad panelem je na telefonu stejne hlavne kulisa. */
-    #panel { width:100vw; background:linear-gradient(0deg, var(--panel) 62%, transparent); top:auto; height:62vh; }
+    /* Telefon: dva pasy, ktere se neprekryvaji. Nahore ctvercova komora
+       (90vw vysoka, stred a polomer pocita resize() v detector.js), pod ni
+       neprusvitny chat. Driv panel s prechodem lezel pres spodni ctvrtinu
+       komory: stopy tam nesly klepnout, karty se kreslily pod uvodem a
+       readout sedel na prstencich. */
+    #panel { width:100vw; top:90vw; bottom:0; height:auto; background:var(--panel);
+             border-top:1px solid var(--line); padding:40px 16px 12px; }
     #caption, #legend { display:none; }
     /* no room to stack intro + chamber: the intro becomes the first chat
-       message instead (always in the DOM -- this is what reveals it), and
-       the readout moves to the top */
+       message instead (always in the DOM -- this is what reveals it) */
     #brand { display:none; }
-    /* Kompaktnejsi nez zprava v chatu: ukotvene intro krade misto logu, tak
-       ho stoji min. Slova zustavaji vsechna. */
+    /* Kompaktnejsi nez zprava v chatu. Slova zustavaji vsechna. */
     #intromsg { display:block; flex:none; font-size:10.5px; line-height:1.45;
                 padding-bottom:10px; border-bottom:1px solid var(--line); }
     #intromsg .social { margin-top:10px; }
     #intromsg .chip { padding:7px 10px; margin:0 6px 6px 0; }
-    #log { padding-top:14px; }
+    #log { padding-top:0; mask-image:none; }
     #ask { font-size:16px; }   /* under 16px iOS zooms into the input on focus */
-    #readout { top:10px; left:12px; bottom:auto; font-size:8.5px; line-height:1.7; }
+    /* readout v hlavicce chatu, ne pres komoru */
+    #readout { top:calc(90vw + 7px); left:16px; bottom:auto; font-size:8px; line-height:1.5; }
+    #loadbar { margin-top:2px; }
     /* 390 px: vedle tlacitka se poznamka lamala na tri radky a tlacila
        vstupni pole dolu. Mensi pismo a tesnejsi prostrkani = dva radky. */
     #gate { gap:9px; }
@@ -208,15 +212,24 @@
 
   initDetector();
 
+  // Na telefonu je uvod prvni zpravou v logu. Kdyby ho uvodni nahravka
+  // behem osmi sekund odscrollovala pryc, zbyly by z nej jen odkazy -- tak
+  // se tam scrolluje az od prvni vlastni otazky, kterou clovek ceka.
+  // (Sirka se cte pri kazdem volani: iframe na HF Space se nejdriv vykresli
+  // uzky a az pak roztahne.)
+  const phone = () => innerWidth <= 760;
+  let userAsked = false;
+  function scrollLog() { if (userAsked || !phone()) log.scrollTop = log.scrollHeight; }
+  // Na telefonu focus vytahne klavesnici pres pul obrazovky, zrovna kdyz se
+  // ma koukat na srazku. Tak jen na pocitaci.
+  function refocus() { if (!phone()) ask.focus(); }
+
   // The intro goes in as the first chat message before anything downloads.
   // Whether it or #brand is the one you see is decided by CSS at the 760 px
   // breakpoint, not here -- see #intromsg.
   {
     const intro = addMsg("kate", "bot");
-    const introMsg = intro.closest(".msg");
-    introMsg.id = "intromsg";
-    // ven ze scrollovaci oblasti -- v #logu ho replay odscrolloval pryc
-    document.getElementById("panel").insertBefore(introMsg, log);
+    intro.closest(".msg").id = "intromsg";
     intro.innerHTML =
       'hey, i\'m kate. former particle physicist, now independent model ' +
       'interpretability researcher. that\'s why what you see is the model\'s ' +
@@ -264,7 +277,7 @@
     modeEl.className = llm.demo ? "demo" : "";
     document.getElementById("nrings").textContent = llm.nLayers;
     setRings(llm.nLayers); setModelName(llm.demo ? "demo" : llm.name);
-    ask.focus();
+    refocus();
     return llm;
   }
   document.getElementById("loadbtn").onclick = () => loadModel();
@@ -286,7 +299,7 @@
     const d = document.createElement("div");
     d.className = "msg " + cls;
     d.innerHTML = `<span class="who">${who}</span><span class="body"></span>`;
-    log.appendChild(d); log.scrollTop = log.scrollHeight;
+    log.appendChild(d); scrollLog();
     return d.querySelector(".body");
   }
 
@@ -300,7 +313,7 @@
     nevEl.textContent = ++nev;
     const s = document.createElement("span");
     s.className = "tok"; s.textContent = evt.text;
-    body.appendChild(s); log.scrollTop = log.scrollHeight;
+    body.appendChild(s); scrollLog();
     // plain-language narration of the collision
     const reads = evt.attn.slice(0, 2)
       .map(([k]) => (evt.tokens[k] || "").trim()).filter(Boolean)
@@ -388,6 +401,8 @@
     const q = ask.value.trim();
     if (!q || busy) return;
     busy = true; ask.value = "";
+    userAsked = true;
+    if (phone()) ask.blur();          // schovat klavesnici, at je videt komora
     // first question also buys the model -- the gate is about consent, not
     // about making people click twice
     if (!llm) { await loadModel(); }
@@ -405,11 +420,11 @@
     });
     if (typing) typing.remove();
     history.push({ role: "assistant", content: reply });
-    busy = false; ask.focus();
+    busy = false; refocus();
   }
   document.getElementById("go").onclick = fire;
   ask.addEventListener("keydown", (e) => { if (e.key === "Enter") fire(); });
-  ask.focus();
+  refocus();
 </script>
 </body>
 </html>

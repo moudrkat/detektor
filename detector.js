@@ -127,8 +127,12 @@ function resize() {
   lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   CX = W * 0.5;                                  // the collision owns the screen
-  CY = W > 760 ? H * 0.5 : H * 0.27;             // phones: chat owns the bottom half
-  R1 = Math.min(W * 0.5, CY) * 0.86;
+  // Telefon: komora ma vlastni pas nahore, 0.9*W vysoky, chat zacina az pod
+  // nim (#panel { top:90vw } v index.html). Driv byla komora vetsi, ale
+  // panel s prechodem ji lezel pres spodni ctvrtinu: stopy tam nesly
+  // klepnout a karty se kreslily pod uvodni text.
+  if (W <= 760) { CY = W * 0.45; R1 = W * 0.40; }
+  else { CY = H * 0.5; R1 = Math.min(W * 0.5, CY) * 0.86; }
   R0 = R1 * 0.085;
   holdFor = null;                                // geometry changed → recache
   rctx.fillStyle = "#04070c"; rctx.fillRect(0, 0, W, H);
@@ -559,7 +563,7 @@ function drawHeadInspector(ctx) {
     .map((s) => `“${(tokens[s]?.text || "").trim().slice(0, 10)}” ${(row[s] / mx * 100) | 0}%`).join("  ");
   ctx.textAlign = "left";
   const mobile = W <= 760;
-  const bx = mobile ? 12 : 26, by = mobile ? H * 0.54 - 150 : H - 178;
+  const bx = mobile ? 12 : 26, by = mobile ? cardTop(146) + 22 : H - 178;
   if (mobile) {
     ctx.fillStyle = "rgba(4,7,12,0.85)";
     ctx.fillRect(bx - 8, by - 22, Math.min(W - 8, 480), 146);
@@ -582,6 +586,15 @@ function drawHeadInspector(ctx) {
 }
 
 let holdBmp = null, holdFor = null;  // cached final frame of the frozen event
+
+// Telefon: karta lezi ve spodku pasu komory (0.9*W, viz resize). Kdyz by
+// zakryla vybrany bod, jde nahoru. Vraci horni hranu obdelniku karty.
+function cardTop(h, py) {
+  const band = W * 0.9;
+  let top = band - 8 - h;
+  if (py != null && py > top - 14) top = 8;
+  return top;
+}
 
 // ---------------- ELEMENT EXPLAINERS (click anything glowing) --------------
 const HINT = { exit: "the new token · click", calo: "calo cell · click", lens: "prediction flip · click",
@@ -621,7 +634,7 @@ function drawInfoCard(ctx) {
   ctx.strokeStyle = `rgba(255,179,71,${0.25 + 0.3 * pulse})`; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.arc(selInfo.x, selInfo.y, 19 + 4 * pulse, 0, Math.PI * 2); ctx.stroke();
   const mobile = W <= 760;
-  const bx = mobile ? 12 : 26, by = mobile ? H * 0.54 - 118 : H - 170;
+  const bx = mobile ? 12 : 26, by = mobile ? cardTop(108, selInfo.y) + 20 : H - 170;
   ctx.strokeStyle = "rgba(255,179,71,0.35)";
   ctx.lineWidth = 1;
   ctx.beginPath();
